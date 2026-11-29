@@ -1,0 +1,464 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
+const { JSDOM } = require("jsdom");
+
+function setup() {
+  const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+  const script = fs.readFileSync(path.join(__dirname, "renderer.js"), "utf8");
+  const dom = new JSDOM(html, { runScripts: "outside-only" });
+  let progress;
+  const calls = [];
+  dom.window.cleaner = {
+    storage: async () => ({ quota: { used: 100, total: 1000 } }),
+    onProgress: (callback) => { progress = callback; },
+    openSignIn: async () => {},
+    signIn: async (id) => {
+      calls.push(["signin", id]);
+      progress({ type: "signin", data: { message: "Use code TEST", userCode: "TEST", expiresAt: Date.now() + 30000 } });
+    },
+    scan: async (scanId) => {
+      calls.push(["scan"]);
+      progress({ type: "scan", data: { scanId, items: 2, videos: 2, completedFolders: 1, pendingFolders: 0 } });
+      return [
+        { id: "one", path: "/one.mp4", bytes: 1024, isVideo: true },
+        { id: "two", path: "/two.mov", bytes: 2048, isVideo: true },
+      ];
+    },
+    delete: async (ids, phrase) => {
+      calls.push(["delete", [...ids], phrase]);
+      progress({ type: "deletion", data: { phase: "deleted", completed: 1, total: 1, id: ids[0], path: "/one.mp4" } });
+      return { cancelled: false, deleted: 1 };
+    },
+  };
+  dom.window.eval(`${script}\n//# sourceURL=${pathToFileURL(path.join(__dirname, "renderer.js")).href}`);
+  return { dom, document: dom.window.document, calls, emitProgress: (event) => progress(event) };
+}
+
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+test("quota and saved-scan errors are visible without losing the connection", async () => {
+  const { dom, document } = setup();
+  const element = (id) => document.getElementById(id);
+  try {
+    dom.window.cleaner.storage = async () => { throw new Error("Quota unavailable"); };
+    element("signin-form").dispatchEvent(new dom.window.Event("submit", { cancelable: true }));
+    await settle();
+    assert.equal(element("connection-state").textContent, "Connected");
+    assert.match(element("status").textContent, /storage quota could not be loaded: Quota unavailable/);
+    dom.window.cleaner.loadScan = async () => null;
+    element("load-scan").click();
+    await settle();
+    assert.equal(document.querySelectorAll("#video-list tr").length, 0);
+    dom.window.cleaner.loadScan = async () => { throw new Error("Invalid snapshot"); };
+    element("load-scan").click();
+    await settle();
+    assert.match(element("status").textContent, /Invalid snapshot/);
+    assert.equal(element("delete-button").disabled, true);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test("in-app client ID help opens registration and reports browser errors", async () => {
+  const { dom, document } = setup();
+  const help = document.getElementById("setup-help");
+  const button = document.getElementById("open-app-registrations");
+  const feedback = document.getElementById("setup-feedback");
+  let opened = 0;
+  try {
+    assert.equal(help.open, false);
+    help.querySelector("summary").click();
+    assert.equal(help.open, true);
+    assert.match(help.textContent, /Personal Microsoft accounts only/);
+    assert.match(help.textContent, /Allow public client flows/);
+    assert.match(help.textContent, /Files\.ReadWrite/);
+    dom.window.cleaner.openAppRegistrations = async () => { opened += 1; };
+    button.click();
+    await settle();
+    assert.equal(opened, 1);
+    assert.equal(feedback.textContent, "");
+    dom.window.cleaner.openAppRegistrations = async () => { throw new Error("Browser unavailable"); };
+    button.click();
+    await settle();
+    assert.match(feedback.textContent, /Could not open app registrations.*Browser unavailable/);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test("copy control displays the current code, reports errors and disables it at expiry", async () => {
+  const { dom, document, emitProgress } = setup();
+  const element = (id) => document.getElementById(id);
+  let rejectSignIn;
+  try {
+    dom.window.cleaner.signIn = () => new Promise((_resolve, reject) => { rejectSignIn = reject; });
+    dom.window.cleaner.copySignInCode = async () => {};
+    element("signin-form").dispatchEvent(new dom.window.Event("submit", { cancelable: true }));
+    emitProgress({ type: "signin", data: { message: "Sign in", userCode: "ABC123", expiresAt: Date.now() + 200 } });
+    assert.equal(element("device-code").textContent, "ABC123");
+    assert.equal(element("copy-code").disabled, false);
+    element("copy-code").click();
+    await settle();
+    assert.equal(element("copy-feedback").textContent, "Code copied.");
+    dom.window.cleaner.copySignInCode = async () => { throw new Error("Clipboard unavailable"); };
+    element("copy-code").click();
+    await settle();
+    assert.match(element("copy-feedback").textContent, /Could not copy code.*Clipboard unavailable/);
+    await new Promise((resolve) => setTimeout(resolve, 220));
+    assert.equal(element("copy-code").disabled, true);
+    assert.equal(element("device-code").textContent, "");
+    assert.equal(element("device-panel").hidden, true);
+    rejectSignIn(new Error("Sign-in code expired"));
+    await settle();
+  } finally {
+    dom.window.close();
+  }
+});
+
+test("scan shows live indeterminate progress and discards cancelled and stale results", async () => {
+  const { dom, document, emitProgress } = setup();
+  const element = (id) => document.getElementById(id);
+  let rejectScan;
+  let nextScanId;
+  try {
+    element("signin-form").dispatchEvent(new dom.window.Event("submit", { cancelable: true }));
+    await settle();
+    dom.window.cleaner.scan = (id) => {
+      nextScanId = id;
+      return new Promise((_resolve, reject) => { rejectScan = reject; });
+    };
+    dom.window.cleaner.cancelScan = async () => { rejectScan(new Error("Scan cancelled.")); };
+    element("scan-button").click();
+    assert.equal(element("scan-button-label").textContent, "Abort scan");
+    assert.equal(element("progress").hidden, false);
+    assert.equal(element("progress").hasAttribute("value"), false);
+    emitProgress({ type: "scan", data: { scanId: nextScanId, items: 12, videos: 3, completedFolders: 2, pendingFolders: 4 } });
+    assert.match(element("status").textContent, /Scanning files and folders: 12 items, 3 videos/);
+    assert.equal(element("progress-value").textContent, "12 items · 2 folders");
+    const oldScanId = nextScanId;
+    element("scan-button").click();
+    emitProgress({ type: "scan", data: { scanId: oldScanId, items: 99, videos: 9, completedFolders: 9, pendingFolders: 0 } });
+    await settle();
+    assert.match(element("status").textContent, /Scan cancelled/);
+    assert.equal(element("scan-button-label").textContent, "Scan OneDrive");
+    assert.equal(element("scan-button").disabled, false);
+    assert.equal(element("progress").hidden, true);
+    assert.equal(element("delete-button").disabled, true);
+    assert.equal(document.querySelectorAll("#video-list tr").length, 0);
+
+    element("scan-button").click();
+    assert.notEqual(nextScanId, oldScanId);
+    emitProgress({ type: "scan", data: { scanId: oldScanId, items: 99, videos: 9, completedFolders: 9, pendingFolders: 0 } });
+    assert.equal(element("status").textContent, "Starting scan...");
+    element("scan-button").click();
+    await settle();
+  } finally {
+    dom.window.close();
+  }
+});
+
+test("abort discards results that arrive while the cancel request is pending", async () => {
+  const { dom, document } = setup();
+  const element = (id) => document.getElementById(id);
+  let finishScan;
+  let finishCancel;
+  try {
+    element("signin-form").dispatchEvent(new dom.window.Event("submit", { cancelable: true }));
+    await settle();
+    dom.window.cleaner.scan = () => new Promise((resolve) => { finishScan = resolve; });
+    dom.window.cleaner.cancelScan = () => new Promise((resolve) => { finishCancel = resolve; });
+    element("scan-button").click();
+    element("scan-button").click();
+    assert.equal(element("scan-button").disabled, true);
+    finishScan([{ id: "late", path: "/late.mp4", bytes: 42, isVideo: true }]);
+    await settle();
+    finishCancel();
+    await settle();
+    assert.match(element("status").textContent, /Scan cancelled/);
+    assert.equal(document.querySelectorAll("#video-list tr").length, 0);
+    assert.equal(element("delete-button").disabled, true);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test("account button reflects connection and pending or failed switch state", async () => {
+  const { dom, document } = setup();
+  const element = (id) => document.getElementById(id);
+  try {
+    assert.equal(element("signin-button").textContent, "Connect account");
+    element("signin-form").dispatchEvent(new dom.window.Event("submit", { cancelable: true }));
+    await settle();
+    assert.equal(element("signin-button").textContent, "Switch account");
+    element("scan-button").click();
+    await settle();
+    element("select-visible").click();
+
+    let rejectSwitch;
+    dom.window.cleaner.signIn = () => new Promise((_resolve, reject) => { rejectSwitch = reject; });
+    element("signin-form").dispatchEvent(new dom.window.Event("submit", { cancelable: true }));
+    assert.equal(element("signin-button").disabled, true);
+    assert.equal(element("signin-button").textContent, "Connect account");
+    assert.equal(element("scan-button").disabled, true);
+    assert.equal(element("selected-count").textContent, "0 files");
+    rejectSwitch(new Error("Switch failed"));
+    await settle();
+    assert.equal(element("signin-button").disabled, false);
+    assert.equal(element("signin-button").textContent, "Connect account");
+    assert.equal(element("scan-button").disabled, true);
+    assert.match(element("status").textContent, /Switch failed/);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test("file filters and ordering preserve hidden selections and reset confirmation", async () => {
+  const { dom, document, calls } = setup();
+  const element = (id) => document.getElementById(id);
+  try {
+    dom.window.cleaner.scan = async () => [
+      { id: "one", path: "/clip.MP4", bytes: 10, isVideo: true },
+      { id: "photo", path: "/photo.JPG", bytes: 2000000, isVideo: false },
+      { id: "doc", path: "/notes.txt", bytes: 20, isVideo: false },
+    ];
+    element("signin-form").dispatchEvent(new dom.window.Event("submit", { cancelable: true }));
+    await settle();
+    element("scan-button").click();
+    await settle();
+    assert.equal(document.querySelectorAll("#video-list tr").length, 1);
+    element("select-visible").click();
+    element("confirmation").value = "DELETE";
+    element("file-kind").value = "all";
+    element("file-kind").dispatchEvent(new dom.window.Event("change"));
+    assert.equal(element("confirmation").value, "");
+    const paths = () => [...document.querySelectorAll("#video-list td.path")].map((cell) => cell.title);
+    assert.deepEqual(paths(), ["/photo.JPG", "/notes.txt", "/clip.MP4"]);
+    element("sort").value = "name";
+    element("sort").dispatchEvent(new dom.window.Event("change"));
+    assert.deepEqual(paths(), ["/clip.MP4", "/notes.txt", "/photo.JPG"]);
+    element("extension").value = ".jpg";
+    element("extension").dispatchEvent(new dom.window.Event("change"));
+    assert.deepEqual(paths(), ["/photo.JPG"]);
+    assert.match(element("hidden-selection").textContent, /1 selected file.*hidden/);
+    element("select-visible").click();
+    assert.equal(element("selected-count").textContent, "2 files");
+    assert.match(element("selected-list").textContent, /clip\.MP4/);
+    element("extension").value = "";
+    element("min-size").value = "1048576";
+    element("min-size").dispatchEvent(new dom.window.Event("change"));
+    assert.deepEqual(paths(), ["/photo.JPG"]);
+    const nameCell = () => document.querySelector("#video-list td.path");
+    assert.equal(nameCell().querySelector(".file-name").textContent, "photo.JPG");
+    assert.equal(nameCell().querySelector(".file-folder").textContent, "OneDrive root");
+    nameCell().click();
+    assert.equal(element("selected-count").textContent, "1 files");
+    assert.equal(document.querySelector("#video-list tr").classList.contains("selected"), false);
+    nameCell().click();
+    assert.equal(element("selected-count").textContent, "2 files");
+    assert.equal(document.querySelector("#video-list tr").classList.contains("selected"), true);
+    element("confirmation").value = "DELETE";
+    element("confirmation").dispatchEvent(new dom.window.Event("input"));
+    element("delete-button").click();
+    await settle();
+    assert.deepEqual(calls.at(-1), ["delete", ["one", "photo"], "DELETE"]);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test("saved scans, quota, quick filters, inspection and reports appear in the UI", async () => {
+  const { dom, document } = setup();
+  const element = (id) => document.getElementById(id);
+  const opened = [];
+  const files = [
+    { id: "v", path: "/old.mp4", bytes: 100, isVideo: true, modifiedAt: "2001-01-01T00:00:00Z" },
+    { id: "p", path: "/photo.jpg", bytes: 200, isVideo: false, modifiedAt: null },
+    { id: "d", path: "/notes.pdf", bytes: 50, isVideo: false, modifiedAt: "2001-01-01T00:00:00Z" },
+  ];
+  try {
+    dom.window.cleaner.loadScan = async () => ({ files, createdAt: "2020-01-01T00:00:00Z" });
+    dom.window.cleaner.openFile = async (id) => { opened.push(id); };
+    dom.window.cleaner.delete = async () => ({
+      cancelled: false, deleted: 0,
+      report: { deleted: [], failed: [], skipped: [{ path: "/photo.jpg", reason: "Changed" }] },
+    });
+    element("signin-form").dispatchEvent(new dom.window.Event("submit", { cancelable: true }));
+    await settle();
+    assert.match(element("quota-label").textContent, /100 B used of 1000 B/);
+    assert.equal(element("quota-meter").hidden, false);
+    element("load-scan").click();
+    await settle();
+    assert.match(element("status").textContent, /rechecked before deletion/);
+    const filter = (value) => {
+      element("quick-filter").value = value;
+      element("quick-filter").dispatchEvent(new dom.window.Event("change"));
+      return [...document.querySelectorAll("#video-list td.path")].map((cell) => cell.title);
+    };
+    assert.deepEqual(filter("photos"), ["/photo.jpg"]);
+    document.querySelector("#video-list .open-column button").click();
+    await settle();
+    assert.deepEqual(opened, ["p"]);
+    assert.equal(element("selected-count").textContent, "0 files");
+    element("select-visible").click();
+    element("confirmation").value = "DELETE";
+    element("confirmation").dispatchEvent(new dom.window.Event("input"));
+    element("delete-button").click();
+    await settle();
+    assert.match(element("report-summary").textContent, /0 deleted, 0 failed, 1 skipped/);
+    assert.match(element("report-list").textContent, /photo\.jpg.*Changed/);
+    assert.deepEqual(filter("documents"), ["/notes.pdf"]);
+    assert.deepEqual(filter("old"), ["/old.mp4", "/notes.pdf"]);
+    assert.deepEqual(filter("largest"), ["/photo.jpg", "/old.mp4", "/notes.pdf"]);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test("largest quick filter selects only the 50 biggest matching files", async () => {
+  const { dom, document } = setup();
+  const element = (id) => document.getElementById(id);
+  try {
+    dom.window.cleaner.scan = async () => Array.from({ length: 51 }, (_, i) => ({
+      id: String(i), path: `/file-${i}.txt`, bytes: i, isVideo: false, modifiedAt: null,
+    }));
+    element("signin-form").dispatchEvent(new dom.window.Event("submit", { cancelable: true }));
+    await settle();
+    element("scan-button").click();
+    await settle();
+    element("quick-filter").value = "largest";
+    element("quick-filter").dispatchEvent(new dom.window.Event("change"));
+    const paths = [...document.querySelectorAll("#video-list td.path")].map((cell) => cell.title);
+    assert.equal(paths.length, 50);
+    assert.equal(paths[0], "/file-50.txt");
+    assert.equal(paths.includes("/file-0.txt"), false);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test("desktop interface scans, filters, reviews selection and confirms deletion", async () => {
+  const { dom, document, calls } = setup();
+  const element = (id) => document.getElementById(id);
+  try {
+    assert.equal(element("scan-button").disabled, true);
+    element("client-id").value = "test-client";
+    element("signin-form").dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
+    await settle();
+    assert.equal(element("connection-state").textContent, "Connected");
+    element("scan-button").click();
+    await settle();
+    assert.equal(element("video-count").textContent, "2");
+    assert.equal(element("video-size").textContent, "3.00 KiB");
+    assert.equal(document.querySelectorAll("#video-list tr").length, 2);
+
+    element("filter").value = "one";
+    element("filter").dispatchEvent(new dom.window.Event("input"));
+    assert.equal(element("visible-count").textContent, "1 of 2 shown");
+    element("select-visible").click();
+    assert.equal(element("selected-count").textContent, "1 files");
+    assert.match(element("selected-list").textContent, /one\.mp4/);
+    assert.equal(element("delete-button").disabled, true);
+    element("confirmation").value = "DELETE";
+    element("confirmation").dispatchEvent(new dom.window.Event("input"));
+    assert.equal(element("delete-button").disabled, false);
+    element("delete-button").click();
+    await settle();
+    assert.deepEqual(calls, [["signin", "test-client"], ["scan"], ["delete", ["one"], "DELETE"]]);
+    assert.equal(element("video-count").textContent, "1");
+    assert.equal(element("selected-count").textContent, "0 files");
+    assert.match(element("status").textContent, /Moved 1 file/);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test("desktop interface requires a rescan after uncertain deletion", async () => {
+  const { dom, document } = setup();
+  const element = (id) => document.getElementById(id);
+  try {
+    dom.window.cleaner.delete = async () => { throw new Error("state may be uncertain"); };
+    element("signin-form").dispatchEvent(new dom.window.Event("submit", { cancelable: true }));
+    await settle();
+    element("scan-button").click();
+    await settle();
+    element("select-visible").click();
+    element("confirmation").value = "DELETE";
+    element("confirmation").dispatchEvent(new dom.window.Event("input"));
+    element("delete-button").click();
+    await settle();
+    assert.match(element("status").textContent, /state may be uncertain.*Scan again/);
+    assert.equal(element("delete-button").disabled, true);
+    assert.equal(element("scan-button").disabled, false);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test("desktop shows actionable scan errors without Electron IPC boilerplate", async () => {
+  const { dom, document } = setup();
+  const element = (id) => document.getElementById(id);
+  try {
+    dom.window.cleaner.scan = async () => {
+      throw new Error("Error invoking remote method 'scan': Error: Microsoft Graph GET: Network request failed (ENOTFOUND). Check DNS, then retry.");
+    };
+    element("signin-form").dispatchEvent(new dom.window.Event("submit", { cancelable: true }));
+    await settle();
+    element("scan-button").click();
+    await settle();
+    assert.equal(element("status").textContent, "Scan failed: Microsoft Graph GET: Network request failed (ENOTFOUND). Check DNS, then retry.");
+    assert.equal(element("scan-button").disabled, false);
+    assert.equal(element("delete-button").disabled, true);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test("desktop replaces a pending device code and clears expired codes", async () => {
+  let progress;
+  let rejectSignIn;
+  let attempts = 0;
+  const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+  const script = fs.readFileSync(path.join(__dirname, "renderer.js"), "utf8");
+  const retryDom = new JSDOM(html, { runScripts: "outside-only" });
+  const retryElement = (id) => retryDom.window.document.getElementById(id);
+  try {
+    retryDom.window.cleaner = {
+      onProgress: (callback) => { progress = callback; },
+      signIn: () => {
+        attempts += 1;
+        progress({ type: "signin", data: { message: `Use code CODE${attempts}`, userCode: `CODE${attempts}`, expiresAt: Date.now() + 30000 } });
+        return new Promise((_resolve, reject) => { rejectSignIn = reject; });
+      },
+      cancelSignIn: async () => { rejectSignIn(new Error("cancelled")); },
+    };
+    retryDom.window.eval(script);
+    retryElement("signin-form").dispatchEvent(new retryDom.window.Event("submit", { cancelable: true }));
+    assert.equal(retryElement("device-message").textContent, "Use code CODE1");
+    assert.equal(retryElement("device-code").textContent, "CODE1");
+    retryElement("new-code").click();
+    await settle();
+    assert.equal(attempts, 2);
+    assert.equal(retryElement("device-message").textContent, "Use code CODE2");
+    assert.equal(retryElement("device-code").textContent, "CODE2");
+    assert.equal(retryElement("device-panel").hidden, false);
+    rejectSignIn(new Error("Sign-in code expired. Run the script again."));
+    await settle();
+    assert.equal(retryElement("device-panel").hidden, true);
+    assert.equal(retryElement("device-message").textContent, "");
+    assert.equal(retryElement("device-code").textContent, "");
+    assert.equal(retryElement("copy-code").disabled, true);
+    assert.match(retryElement("status").textContent, /Connect account to get a new code/);
+    assert.equal(retryElement("signin-button").disabled, false);
+    retryElement("signin-form").dispatchEvent(new retryDom.window.Event("submit", { cancelable: true }));
+    assert.equal(retryElement("device-message").textContent, "Use code CODE3");
+    rejectSignIn(new Error("Network error"));
+    await settle();
+    assert.equal(retryElement("device-panel").hidden, true);
+    assert.match(retryElement("status").textContent, /Network error/);
+  } finally {
+    retryDom.window.close();
+  }
+});

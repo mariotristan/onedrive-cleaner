@@ -1,0 +1,141 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'">
+  <title>OneDrive File Cleaner</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="renderer.js" defer></script>
+</head>
+<body>
+  <header class="titlebar">
+    <div class="brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32" width="20" height="20"><path fill="#dfe7f0" d="M8 22a5 5 0 0 1-1-10 7 7 0 0 1 13-1 5 5 0 0 1 2 11Z"/><circle cx="23" cy="23" r="7" fill="#3f5b70"/><path d="m19 23 3 3 5-6" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+    <h1>OneDrive File Cleaner</h1>
+    <span class="title-caption">Personal account</span>
+    <span class="badge" id="connection-state" role="status">Not connected</span>
+  </header>
+
+  <div class="shell">
+    <aside class="pane" aria-label="Account, summary and filters">
+      <section class="pane-section" aria-labelledby="connect-title">
+        <h2 id="connect-title">Account</h2>
+        <form id="signin-form" class="signin-form">
+          <label for="client-id">Application (client) ID</label>
+          <input id="client-id" placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off" spellcheck="false" required>
+          <button id="signin-button" class="button accent-outline" type="submit">Connect account</button>
+        </form>
+        <div id="device-panel" class="device-panel" hidden>
+          <strong>Finish signing in</strong>
+          <p id="device-message"></p>
+          <div class="code-row">
+            <code id="device-code" aria-label="Microsoft sign-in code"></code>
+            <button id="copy-code" class="button" type="button" disabled>Copy code</button>
+          </div>
+          <span id="copy-feedback" class="caption" role="status" aria-live="polite"></span>
+          <div class="device-actions">
+            <button id="open-signin" class="button accent" type="button">Open sign-in page</button>
+            <button id="new-code" class="button" type="button">Get a new code</button>
+          </div>
+        </div>
+        <details class="setup-help" id="setup-help">
+          <summary>Need a client ID? View setup steps</summary>
+          <div class="setup-instructions">
+            <p>Register an app with Microsoft Entra to connect your personal OneDrive.</p>
+            <button id="open-app-registrations" class="button" type="button">Open app registrations</button>
+            <span id="setup-feedback" class="caption" role="status" aria-live="polite"></span>
+            <ol>
+              <li>Sign in with an account allowed to register apps. Select <strong>New registration</strong>, name it, choose <strong>Personal Microsoft accounts only</strong>, leave Redirect URI blank, and select <strong>Register</strong>.</li>
+              <li>On the app's <strong>Overview</strong> page, copy the <strong>Application (client) ID</strong>, not the Object ID, and paste it above.</li>
+              <li>Open <strong>Authentication</strong> and under <strong>Advanced settings</strong> set <strong>Allow public client flows</strong> to <strong>Yes</strong>. Select <strong>Save</strong>. No client secret or redirect URI is needed.</li>
+              <li>Open <strong>API permissions</strong> &gt; <strong>Add a permission</strong> &gt; <strong>Microsoft Graph</strong> &gt; <strong>Delegated permissions</strong>. Add <strong>Files.ReadWrite</strong> for this app. Consent when prompted during sign-in.</li>
+            </ol>
+            <p>If sign-in reports <strong>AADSTS70002</strong>, verify the client ID, enable public client flows, and make sure personal Microsoft accounts are supported.</p>
+            <p>The registration account can differ from the personal OneDrive account you sign in with here.</p>
+          </div>
+        </details>
+      </section>
+
+      <section class="pane-section" aria-labelledby="filters-title">
+        <h2 id="filters-title">Filters</h2>
+        <label class="field">Quick filter<select id="quick-filter" disabled><option value="all">All results</option><option value="largest">Largest 50 files</option><option value="old">Older than 1 year</option><option value="photos">Photos</option><option value="documents">Documents</option><option value="videos">Videos</option></select></label>
+        <label class="field">Show<select id="file-kind" disabled><option value="videos">Videos</option><option value="all">All files</option></select></label>
+        <label class="field">Extension<select id="extension" disabled><option value="">All extensions</option></select></label>
+        <label class="field">Minimum size<select id="min-size" disabled><option value="0">Any size</option><option value="1048576">1 MiB</option><option value="104857600">100 MiB</option><option value="1073741824">1 GiB</option></select></label>
+      </section>
+
+      <section class="pane-section" aria-labelledby="summary-title">
+        <h2 id="summary-title">Storage</h2>
+        <strong id="quota-label">Connect to view quota</strong>
+        <meter id="quota-meter" min="0" max="100" value="0" aria-label="OneDrive storage used" hidden></meter>
+        <strong id="potential-space">Potential space to recover: 0 B</strong>
+        <p class="caption">Personal Microsoft storage may include other services. Selected size is an estimate; recycle-bin and quota changes may differ.</p>
+        <h2>Scan summary</h2>
+        <dl class="summary">
+          <div><dt>Files found</dt><dd id="video-count">—</dd></div>
+          <div><dt>Total size</dt><dd id="video-size">—</dd></div>
+        </dl>
+        <p class="caption">Saved scans contain private file names and IDs, not credentials. The matching account is required to reopen them.</p>
+      </section>
+
+      <p class="pane-note"><strong>You stay in control.</strong> Nothing is deleted until you type DELETE and confirm a final dialog. Folders, packages and shortcuts are never listed.</p>
+    </aside>
+
+    <main class="content" aria-labelledby="library-title">
+      <div class="commandbar" role="toolbar" aria-label="File commands">
+        <h2 id="library-title" class="sr-only">Files</h2>
+        <button id="scan-button" class="button accent" type="button" disabled>
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M12 1.5v3h-3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span id="scan-button-label">Scan OneDrive</span></button>
+        <button id="save-scan" class="button subtle" type="button" disabled>Save scan</button>
+        <button id="load-scan" class="button subtle" type="button" disabled>Open scan</button>
+        <span class="divider" aria-hidden="true"></span>
+        <label class="search">
+          <span class="sr-only">Search files</span>
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="m10.5 10.5 3.5 3.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+          <input id="filter" type="search" placeholder="Search by name or folder" disabled>
+        </label>
+        <label class="sort">Sort<select id="sort" disabled><option value="largest">Largest first</option><option value="smallest">Smallest first</option><option value="name">Name A-Z</option><option value="type">Extension A-Z</option></select></label>
+        <button id="clear-selection" class="button subtle" type="button" disabled>Clear selection</button>
+      </div>
+
+      <div class="infobar" aria-live="polite">
+        <span id="status">Connect your account to get started.</span><span id="visible-count" class="count">No scan yet</span><span id="progress-value"></span>
+        <progress id="progress" aria-label="Operation progress" hidden></progress>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead><tr>
+            <th scope="col" class="check-column"><input type="checkbox" id="select-visible" aria-label="Select visible files" disabled></th>
+            <th scope="col">Name</th>
+            <th scope="col" class="type-column">Type</th>
+            <th scope="col" class="size-column">Size</th><th scope="col" class="open-column"><span class="sr-only">Inspect</span></th>
+          </tr></thead>
+          <tbody id="video-list"></tbody>
+        </table>
+        <div id="empty" class="empty"><strong>Your files will appear here</strong><span>Connect your account, then start a scan.</span></div>
+      </div>
+
+      <details id="deletion-report" class="deletion-report" hidden>
+        <summary id="report-summary">Deletion report</summary>
+        <div id="report-list"></div>
+        <button id="save-report" class="button" type="button">Save report</button>
+      </details>
+      <footer class="actionbar" aria-label="Selection and deletion">
+        <div class="selection-summary">
+          <div class="selection-totals"><strong id="selected-count">0 files</strong><span>selected</span><span aria-hidden="true">·</span><strong id="selected-size">0 B</strong><span>estimated space to recover</span></div>
+          <p id="hidden-selection" class="warning-text"></p>
+          <p class="caption">Files move to the OneDrive recycle bin. Recovery depends on OneDrive retention; items may later be permanently deleted.</p>
+          <details id="selection-review" hidden><summary>Review all selected files</summary><div id="selected-list"></div></details>
+        </div>
+        <div class="delete-controls">
+          <label for="confirmation">Type DELETE to confirm</label>
+          <div><input id="confirmation" placeholder="DELETE" autocomplete="off" spellcheck="false" disabled><button id="delete-button" class="button danger" type="button" disabled>Review deletion</button></div>
+        </div>
+      </footer>
+    </main>
+  </div>
+</body>
+</html>

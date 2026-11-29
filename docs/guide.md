@@ -1,0 +1,144 @@
+# OneDrive File Cleaner guide
+
+A desktop app for Windows, macOS and Linux, and a Node.js CLI for personal OneDrive accounts. Find files across your drive and review them before deleting. Scans are read-only; deletion always requires selection and explicit confirmation.
+
+## Tests and coverage
+
+Run `npm ci` and `npm run test:coverage` with Node.js 24 to run the unit suite and enforce at least 90% aggregate line coverage. The report covers the CLI/Graph client, desktop renderer and service, scan storage and power guard, certificate setup, release publisher and coverage badge generator. Electron startup and preload wiring, icon generation, and packaging/smoke scripts are outside this unit coverage scope. Tests mock Microsoft requests and do not access a real OneDrive. Pull requests run the coverage gate and desktop startup checks on Windows, macOS and Linux.
+
+The percentage badge is generated from the aggregate line coverage report. After changing tests or covered code, run `npm run coverage:badge` with Node.js 24 and commit `docs/coverage.svg` if it changed; the Linux PR check rejects an outdated badge. The adjacent workflow badge shows the default branch's checks status.
+
+## Product page
+
+The static product page is `docs/index.html`; open it locally to preview it. To publish it with GitHub Pages, in repository **Settings > Pages**, choose **Deploy from a branch**, then select `main` and `/docs`. GitHub Pages sites are public; review their contents before enabling publication.
+
+## Desktop screenshots
+
+Review and filter files before confirming a deletion (example data shown):
+
+![Desktop file review in dark mode with example files and two selected](screenshots/file-review.png)
+
+The app also includes client ID setup guidance:
+
+![Desktop account setup guidance in light mode](screenshots/setup-help.png)
+
+## Setup
+
+These steps are for a **personal** Microsoft account (such as Outlook.com or Hotmail), not a work or school OneDrive. You will need access to a Microsoft Entra tenant where you can register applications. See [Microsoft's app registration guide](https://learn.microsoft.com/en-us/graph/auth-register-app-v2) for tenant prerequisites and screenshots.
+
+1. **For source or CLI use, install Node.js.** Download and install an LTS release from [nodejs.org](https://nodejs.org/en/download). The desktop app launched from source requires Node.js 22.12 or newer and npm; the CLI requires Node.js 18 or newer. The installed Windows app does not require Node.js. Open a new PowerShell window on Windows, or Terminal on macOS/Linux, and check:
+
+   ```text
+   node --version
+   ```
+
+2. **For source or CLI use, get this project.** Clone the repository if you have Git and access to it:
+
+   ```text
+   git clone https://github.com/mariotristan/onedrive-cleaner.git
+   cd onedrive-cleaner
+   ```
+
+   Alternatively, download the ZIP from the repository's **Code** menu, extract it, and open a terminal in the extracted folder.
+
+3. **Register an app.** Open [Microsoft Entra app registrations](https://go.microsoft.com/fwlink/?linkid=2083908) and sign in with an account that can register apps in your tenant. Choose **New registration**, enter a name such as `OneDrive Cleaner`, and select **Personal Microsoft accounts only** under **Supported account types**. Leave **Redirect URI** blank and select **Register**. The registration account can differ from the personal OneDrive account you sign in with later.
+
+4. **Copy the client ID.** On the new app's **Overview** page, copy **Application (client) ID** (not Object ID). Enter it in the desktop app or replace `YOUR-CLIENT-ID` with this value in the CLI commands below.
+
+5. **Enable device sign-in.** In **App registrations**, select your app and open **Authentication**. Under **Advanced settings**, set **Allow public client flows** (mobile and desktop flows) to **Yes**, then select **Save**. No client secret or redirect URI is needed for this tool. See [Microsoft's public client setup instructions](https://learn.microsoft.com/en-us/entra/identity-platform/scenario-desktop-app-configuration#enable-public-client-flow).
+
+6. **Add permissions.** In your app, open **API permissions** > **Add a permission** > **Microsoft Graph** > **Delegated permissions**. Search for and select **Files.Read**, then select **Add permissions**. For the desktop app or CLI deletion with `--clean`, repeat this step for **Files.ReadWrite**. CLI read-only scans request `Files.Read`; the desktop app and CLI cleaning request `Files.ReadWrite` so that selected files can be deleted later. You will be asked to consent during sign-in.
+
+If sign-in fails with **AADSTS70002** and says the client must be marked as mobile, check that the client ID belongs to this registration, enable and save **Allow public client flows** as in step 5, and try again. Also verify the registration's supported account types include personal Microsoft accounts, as in step 3.
+
+## Desktop app
+
+After a successful **Desktop installers** workflow run triggered by a push or merge to `main` or `master`, GitHub Actions creates a `build-<commit SHA>` tag and a release containing packages for all three platforms. These are build identifiers, not application version numbers. Platform-specific Actions artifacts are retained for 30 days; manual runs produce artifacts but no release. Download the appropriate package from **Releases** or extract its artifact from a successful run under **Actions**.
+
+The Windows x64 `.exe` installs for the current user. For macOS, choose the `.dmg` for Apple Silicon (`arm64`) or Intel (`x64`), open it, and drag the app to Applications. Linux x64 users can install the `.deb` on Debian/Ubuntu or mark the `.AppImage` executable and run it; AppImage may require FUSE. These builds are **unsigned**, and macOS builds are not notarized. Windows SmartScreen and macOS Gatekeeper may block or warn about them; only run packages from a source you trust.
+
+To build packages locally, run the relevant command on its target platform:
+
+```text
+npm ci
+npm run dist:win     # Windows x64
+npm run dist:mac     # macOS Intel and Apple Silicon
+npm run dist:linux   # Linux x64 DEB and AppImage
+```
+
+Packages are written to `dist`. Linux builds require the usual Electron packaging tools and libraries. To launch the desktop app from source on Windows, macOS or Linux, open a terminal in the project folder:
+
+```text
+npm ci
+npm start
+```
+
+Installing dependencies downloads the Electron runtime. Linux requires a graphical desktop session and Electron's system libraries.
+
+Enter your application client ID and select **Connect account**. Select **Copy code**, then **Open sign-in page** to open the verification address returned with that code and paste it there. The code is also selectable. Do not reuse a browser tab opened for a different code or manually substitute a different Microsoft device sign-in page. Follow the sign-in instructions, then select **Scan OneDrive**. To replace a code while sign-in is pending, select **Get a new code**; after an expired code, select **Connect account** again. Use only the most recently displayed code, and don't share it.
+
+For client ID setup inside the app, expand **Need a client ID? View setup steps** in the Account section.
+
+The desktop app follows Windows 11 Fluent conventions and the system light or dark theme. The left pane holds the account, scan summary and filters; a command bar holds **Scan OneDrive**, search and ordering; and the file grid shows each file's name, folder, type, and size with a bar relative to the largest file. A selection bar at the bottom shows the selected count and size next to the deletion controls. It has a custom cloud-and-check icon and scans all file types. **Show** defaults to videos; choose **All files** for everything else. Search by name or path, filter by extension or minimum size, and order by largest, smallest, name or extension. Select a file with its checkbox or by clicking its row. The header checkbox selects only visible results. Selections persist when filters change, with a warning showing how many selected files are hidden. Use **Review all selected files** before deleting, or **Clear selection** to start over. Changing filters or ordering clears the typed confirmation, not the selection. A new scan clears the selection. Folders, packages and shortcuts cannot be selected for desktop deletion.
+
+The storage panel shows used and total quota as reported by Microsoft Graph; personal Microsoft storage can include other services. Selected file size is only a potential space-recovery estimate, not a guarantee of an immediate quota reduction. Recycle-bin retention, storage accounting and other Microsoft services can affect the actual result.
+
+Use **Quick filter** for the largest 50 matching files, files modified over a year ago, photos, documents, or videos. Categories use common file extensions (and video metadata) and may not cover every format; items without a modification date are excluded from the old-files filter. Quick filters combine with the search field; choosing a quick filter resets the file-type, extension and minimum-size filters. Select **Open** on a row to inspect the current file in OneDrive in your browser before deciding whether to delete it.
+
+**Save scan** writes a JSON snapshot to a location you choose; **Open scan** reopens it after signing in to the same OneDrive, without rescanning. Snapshots contain private file names, paths, IDs and metadata but no credentials or tokens; protect and delete them as you would other sensitive files. They are not encrypted by the app. The app limits saved scans to 128 MiB. Results may be stale: before deletion, the app checks each file's ID, name, size, parent and version against OneDrive. Files with missing metadata, missing files, or changed files are skipped, and each deletion uses a version precondition. A scan is required again after a verification or deletion failure.
+
+While a desktop scan is running, the app requests that the computer stay awake; the display may still turn off. This does not change system power settings, prevent manual sleep, or keep the computer awake once the scan ends. The status shows the current stage and live item and folder counts; because the total isn't known in advance, the scan indicator is indeterminate. Select **Abort scan** to stop an ongoing scan; partial results are discarded. To sign in again, select **Switch account**; choose the desired Microsoft account in the browser. Starting a new sign-in clears the previous scan and selection.
+
+To delete, type `DELETE` and select **Review deletion**. After checking selected files, a final confirmation dialog shows the eligible count and size and how many were skipped; cancel it to leave files untouched. Confirming moves eligible files to the OneDrive recycle bin. Retention and recovery depend on OneDrive settings; files may eventually be permanently deleted. Deletion progress is shown per file. If a deletion fails, the app stops and requires another scan because the failed file's state may be uncertain. The deletion report separates deleted, failed and skipped files; **Save report** writes it as JSON. Reports contain private paths and are not encrypted by the app.
+
+The app requests write permission at sign-in but does not modify files during a scan. Tokens remain in memory. It detects videos using OneDrive metadata and common filename extensions; unrecognized videos may be missed, and a matching extension does not guarantee a file is a video. Shortcuts and their targets are not scanned.
+
+If scanning reports a network failure, note the operation and diagnostic code shown, check connectivity, DNS, proxy, firewall and certificate settings, and retry. The desktop app uses Electron's embedded Node runtime and trusts system certificates in addition to its default certificates, without disabling TLS verification. Its network configuration can still differ from the CLI's installed Node runtime. An HTTP 403 instead indicates a response from Microsoft Graph: check the app's delegated permissions and consent. Avoid sharing device codes, tokens, file names, or URLs when seeking help.
+
+## CLI usage
+
+In the project folder, run the read-only video scan. Replace `YOUR-CLIENT-ID` with the ID from step 4:
+
+**Windows (PowerShell):**
+
+```powershell
+node .\onedrive-sizes.js --client-id YOUR-CLIENT-ID --videos
+```
+
+**macOS or Linux (Terminal):**
+
+```sh
+node ./onedrive-sizes.js --client-id YOUR-CLIENT-ID --videos
+```
+
+The terminal shows a sign-in link and a short code. Open the link, enter the code, sign in with the personal Microsoft account whose OneDrive you want to scan, and approve the requested permissions. You may be asked to sign in again. Follow only the prompt you initiated and never share the code. See [Microsoft's device sign-in explanation](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-device-code).
+
+Scan progress is written to standard error as periodic lines with items, videos, completed folders, and queued folders. The total is not known in advance. Redirected output contains ordinary lines rather than terminal control characters. During cleanup, the CLI reports the current item and the number successfully deleted.
+
+The script searches all accessible folders in your personal drive, prints the largest 30 matching videos, their total size in bytes, and writes all matches to `onedrive-sizes.csv`. Use `--top N` to change the number displayed (including `0`) and `--output FILE` to choose another CSV path. It recognizes videos using OneDrive's video metadata, a `video/` MIME type, or common video filename extensions. Files without these indicators can be missed; a matching extension does not guarantee a file is actually a video. Review the results before deletion. Shortcuts and their targets are not scanned or deleted.
+
+Omit `--videos` to retain the general scan of all files, folders, packages and shortcuts.
+
+Use `--sort size` (the default) for largest first, or `--sort type` to group files by their final filename extension, ignoring case. Files without an extension (including names such as `.gitignore`) follow the extension groups; folders, packages and shortcuts follow in separate groups. Items within each group are largest first. For example, append `--sort type --top 50` to either scan or cleaner command.
+
+After the results appear in an interactive terminal, enter `size` or `type` at the prompt to change the order without signing in or scanning again. Each change rewrites the CSV in the selected order and redisplays the first `--top` items. Press Enter to finish. In non-interactive read-only runs, there is no prompt; the CSV uses the order chosen with `--sort`.
+
+To select items to remove, add `--clean` in an interactive terminal:
+
+**Windows (PowerShell):**
+
+```powershell
+node .\onedrive-sizes.js --client-id YOUR-CLIENT-ID --videos --clean
+```
+
+**macOS or Linux (Terminal):**
+
+```sh
+node ./onedrive-sizes.js --client-id YOUR-CLIENT-ID --videos --clean
+```
+
+After scanning and exporting the CSV, optionally change the sort order as described above, then enter `delete` at the prompt. The cleaner lists all matching videos in the current order, regardless of `--top`. Enter one or more item numbers separated by commas, or `all` to select every matching video. Review the names and total size, then type `DELETE` exactly to confirm; press Enter to cancel. **Deletion moves files to the OneDrive recycle bin**, where retention and recovery depend on OneDrive settings; they may eventually be permanently deleted. A failure stops further deletions and reports how many succeeded; the failed item's state may be uncertain. The CSV describes the drive before deletion.
+
+In general `--clean` mode without `--videos`, folders, packages and shortcuts can also be selected. Deleting a folder or package deletes its contents; selecting both a parent and its descendant is rejected. The `all` selection is available only in video mode.
+
+Folder sizes include their contents, so do not sum folder and child sizes to calculate total space. Shortcuts are listed but their contents are not followed; selecting one deletes the shortcut rather than its target. The report can contain private file names and links, so store and share it carefully. The default report is ignored by Git; custom output paths are not automatically ignored. Authentication tokens are kept in memory only.

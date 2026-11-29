@@ -1,0 +1,313 @@
+const { GraphClient, scan } = require("../onedrive-sizes");
+
+const graph = "https://graph.microsoft.com/v1.0";
+
+function validETag(tag) {
+  return typeof tag === "string" && /^"[^"\r\n]+"$/.test(tag);
+}
+
+function validateSnapshot(snapshot) {
+  if (!snapshot || snapshot.version !== 1 || typeof snapshot.driveId !== "string" || !snapshot.driveId ||
+      typeof snapshot.createdAt !== "string" || !Number.isFinite(Date.parse(snapshot.createdAt)) || !Array.isArray(snapshot.files)) {
+    throw new Error("Invalid saved scan format.");
+  }
+  const ids = new Set();
+  const files = snapshot.files.map((file) => {
+    if (!file || typeof file.id !== "string" || !file.id || ids.has(file.id) ||
+        typeof file.path !== "string" || !file.path.startsWith("/") || file.path.endsWith("/") ||
+        !Number.isSafeInteger(file.bytes) || file.bytes < 0 || typeof file.isVideo !== "boolean" ||
+        !(file.eTag === null || validETag(file.eTag)) ||
+        !(file.parentRefId === null || (typeof file.parentRefId === "string" && file.parentRefId.length > 0)) ||
+        !(file.modifiedAt === null || (typeof file.modifiedAt === "string" && Number.isFinite(Date.parse(file.modifiedAt))))) {
+      throw new Error("Invalid file in saved scan.");
+    }
+    ids.add(file.id);
+    return { id: file.id, path: file.path, bytes: file.bytes, type: "File", isVideo: file.isVideo, eTag: file.eTag, modifiedAt: file.modifiedAt, parentRefId: file.parentRefId };
+  });
+  return { version: 1, driveId: snapshot.driveId, createdAt: snapshot.createdAt, files };
+}
+
+function validateOneDriveUrl(value) {
+  let url;
+  try { url = new URL(value); } catch { throw new Error("OneDrive returned an invalid file link."); }
+  if (url.protocol !== "https:" || url.username || url.password || url.port ||
+      !["onedrive.live.com", "1drv.ms"].includes(url.hostname)) {
+    throw new Error("OneDrive returned an unexpected file link.");
+  }
+  return url.href;
+}
+
+function validateVerificationUri(uri) {
+  let url;
+  try {
+    url = new URL(uri);
+  } catch {
+    throw new Error("Microsoft returned an invalid sign-in address.");
+  }
+  const allowed = {
+    "microsoft.com": ["/link", "/devicelogin"],
+    "www.microsoft.com": ["/link", "/devicelogin"],
+    "login.microsoftonline.com": ["/common/oauth2/deviceauth"],
+    "login.live.com": ["/oauth20_remoteconnect.srf"],
+  };
+  if (url.protocol !== "https:" || url.username || url.password || url.port ||
+      !Object.hasOwn(allowed, url.hostname) || !allowed[url.hostname].includes(url.pathname) ||
+      url.search || url.hash) {
+    throw new Error("Microsoft returned an unexpected sign-in address.");
+  }
+  return url.href;
+}
+
+class CleanerService {
+  constructor({ emit, confirm, createClient = (id, onSignIn) => new GraphClient(id, true, onSignIn), scanDrive = scan }) {
+    this.emit = emit;
+    this.confirm = confirm;
+    this.createClient = createClient;
+    this.scanDrive = scanDrive;
+    this.client = null;
+    this.videos = new Map();
+    this.busy = false;
+    this.signInController = null;
+    this.scanController = null;
+    this.verification = null;
+    this.driveId = null;
+    this.scanCreatedAt = null;
+    this.lastReport = null;
+  }
+
+  async run(work) {
+    if (this.busy) throw new Error("Another operation is already in progress.");
+    this.busy = true;
+    try {
+      return await work();
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  async signIn(clientId) {
+    return this.run(async () => {
+      this.client = null;
+      this.videos.clear();
+      this.verification = null;
+      this.driveId = null;
+      this.scanCreatedAt = null;
+      this.lastReport = null;
+      if (typeof clientId !== "string" || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(clientId)) {
+        throw new Error("Enter a valid application (client) ID.");
+      }
+      const controller = new AbortController();
+      this.signInController = controller;
+      let expiryTimer;
+      let expired = false;
+      const client = this.createClient(clientId, (message, flow) => {
+        const verificationUri = validateVerificationUri(flow?.verificationUri);
+        const userCode = flow?.userCode;
+        if (typeof userCode !== "string" || !userCode.trim() || userCode.length > 128 || /[\x00-\x1f\x7f]/.test(userCode)) {
+          throw new Error("Microsoft returned an invalid sign-in code.");
+        }
+        const expiresAt = flow?.expiresAt;
+        if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
+          throw new Error("Sign-in code expired. Connect again for a new code.");
+        }
+        this.verification = { uri: verificationUri, code: userCode, expiresAt };
+        expiryTimer = setTimeout(() => {
+          expired = true;
+          this.verification = null;
+          controller.abort();
+        }, expiresAt - Date.now());
+        this.emit("signin", { message, userCode, expiresAt });
+      });
+      try {
+        await client.signIn(controller.signal);
+        controller.signal.throwIfAborted();
+        this.client = client;
+      } catch (error) {
+        if (expired) throw new Error("Sign-in code expired. Connect again for a new code.");
+        throw error;
+      } finally {
+        clearTimeout(expiryTimer);
+        this.verification = null;
+        this.signInController = null;
+      }
+    });
+  }
+
+  cancelSignIn() {
+    if (this.signInController) {
+      this.verification = null;
+      this.signInController.abort();
+    }
+  }
+
+  verificationUri() {
+    if (!this.verification || this.verification.expiresAt <= Date.now()) {
+      throw new Error("No active sign-in code. Connect again for a new code.");
+    }
+    return this.verification.uri;
+  }
+
+  deviceCode() {
+    if (!this.verification || this.verification.expiresAt <= Date.now()) {
+      throw new Error("No active sign-in code. Connect again for a new code.");
+    }
+    return this.verification.code;
+  }
+
+  async getStorage(signal) {
+    const drive = await this.client.get(`${graph}/me/drive?$select=id,quota`, signal);
+    if (typeof drive.id !== "string" || !drive.id) throw new Error("OneDrive did not return a drive ID.");
+    const quota = drive.quota;
+    const valid = quota && Number.isSafeInteger(quota.used) && quota.used >= 0 &&
+      Number.isSafeInteger(quota.total) && quota.total > 0;
+    return { driveId: drive.id, quota: valid ? { used: quota.used, total: quota.total } : null };
+  }
+
+  async storage() {
+    return this.run(async () => {
+      if (!this.client) throw new Error("Sign in before checking storage.");
+      return this.getStorage();
+    });
+  }
+
+  async scan(scanId) {
+    return this.run(async () => {
+      if (!this.client) throw new Error("Sign in before scanning.");
+      this.videos.clear();
+      this.driveId = null;
+      this.scanCreatedAt = null;
+      this.lastReport = null;
+      const controller = new AbortController();
+      this.scanController = controller;
+      try {
+        this.emit("scan", { phase: "storage", ...(scanId === undefined ? {} : { scanId }) });
+        const storage = await this.getStorage(controller.signal);
+        controller.signal.throwIfAborted();
+        this.emit("storage", { quota: storage.quota, scanId });
+        const rows = await this.scanDrive(this.client, (state, phase) => {
+          if (!controller.signal.aborted) this.emit("scan", { ...state, phase, ...(scanId === undefined ? {} : { scanId }) });
+        }, controller.signal);
+        controller.signal.throwIfAborted();
+        const videos = rows.filter((row) => row.type === "File");
+        this.videos = new Map(videos.map((row) => [row.id, row]));
+        this.driveId = storage.driveId;
+        this.scanCreatedAt = new Date().toISOString();
+        return videos;
+      } catch (error) {
+        if (controller.signal.aborted) throw new Error("Scan cancelled.");
+        throw error;
+      } finally {
+        this.scanController = null;
+      }
+    });
+  }
+
+  cancelScan() {
+    this.scanController?.abort();
+  }
+
+  snapshot() {
+    if (!this.client || !this.driveId || !this.scanCreatedAt || this.busy) throw new Error("Complete a scan before saving it.");
+    return validateSnapshot({
+      version: 1, driveId: this.driveId, createdAt: this.scanCreatedAt,
+      files: [...this.videos.values()].map(({ id, path, bytes, isVideo, eTag, modifiedAt, parentRefId }) => ({
+        id, path, bytes, isVideo, eTag: validETag(eTag) ? eTag : null, modifiedAt: modifiedAt || null, parentRefId: parentRefId || null,
+      })),
+    });
+  }
+
+  async loadSnapshot(data) {
+    return this.run(async () => {
+      if (!this.client) throw new Error("Sign in before opening a saved scan.");
+      const snapshot = validateSnapshot(data);
+      const storage = await this.getStorage();
+      if (snapshot.driveId !== storage.driveId) throw new Error("This saved scan belongs to a different OneDrive account.");
+      this.videos = new Map(snapshot.files.map((file) => [file.id, file]));
+      this.driveId = storage.driveId;
+      this.scanCreatedAt = snapshot.createdAt;
+      this.lastReport = null;
+      this.emit("storage", { quota: storage.quota });
+      return { files: snapshot.files, createdAt: snapshot.createdAt };
+    });
+  }
+
+  async fileUrl(id) {
+    return this.run(async () => {
+      if (!this.client || !this.videos.has(id)) throw new Error("Select a file from the current scan.");
+      const file = await this.client.get(`${graph}/me/drive/items/${encodeURIComponent(id)}?$select=id,file,folder,package,remoteItem,deleted,webUrl`);
+      if (file.id !== id || !file.file || file.folder || file.package || file.remoteItem || file.deleted) throw new Error("The file is no longer available for inspection.");
+      return validateOneDriveUrl(file.webUrl);
+    });
+  }
+
+  async delete(ids, phrase) {
+    return this.run(async () => {
+      if (!this.client) throw new Error("Sign in before deleting.");
+      if (phrase !== "DELETE") throw new Error("Type DELETE exactly to confirm.");
+      if (!Array.isArray(ids) || !ids.length || ids.some((id) => typeof id !== "string" || !this.videos.has(id)) || new Set(ids).size !== ids.length) {
+        throw new Error("Select valid files from the latest scan.");
+      }
+      const selected = ids.map((id) => this.videos.get(id));
+      const report = { createdAt: new Date().toISOString(), deleted: [], failed: [], skipped: [] };
+      this.lastReport = report;
+      const eligible = [];
+      for (let index = 0; index < selected.length; index += 1) {
+        const row = selected[index];
+        this.emit("deletion", { phase: "checking", completed: index, total: selected.length, path: row.path });
+        if (!validETag(row.eTag) || !row.parentRefId) {
+          report.skipped.push({ path: row.path, reason: "Version or parent information unavailable; rescan before deleting." });
+          continue;
+        }
+        try {
+          const current = await this.client.get(`${graph}/me/drive/items/${encodeURIComponent(row.id)}?$select=id,name,size,file,folder,package,remoteItem,deleted,eTag,parentReference`);
+          if (current.id !== row.id || !current.file || current.folder || current.package || current.remoteItem || current.deleted ||
+              current.eTag !== row.eTag || current.parentReference?.id !== row.parentRefId ||
+              current.size !== row.bytes || current.name !== row.path.split("/").pop()) {
+            report.skipped.push({ path: row.path, reason: "File changed since the scan; rescan to review it." });
+          } else {
+            eligible.push(row);
+          }
+        } catch (error) {
+          if (error.status === 404) {
+            report.skipped.push({ path: row.path, reason: "File no longer exists." });
+            continue;
+          }
+          report.failed.push({ path: row.path, reason: `Could not verify: ${error.message}` });
+          for (const pending of [...eligible, ...selected.slice(index + 1)]) report.skipped.push({ path: pending.path, reason: "Not deleted because verification failed." });
+          this.videos.clear();
+          this.driveId = null;
+          this.scanCreatedAt = null;
+          return { cancelled: false, deleted: 0, invalidated: true, report };
+        }
+      }
+      if (!eligible.length) return { cancelled: false, deleted: 0, report };
+      const bytes = eligible.reduce((sum, row) => sum + BigInt(row.bytes), 0n).toString();
+      if (!await this.confirm(eligible.length, bytes, report.skipped.length)) {
+        for (const row of eligible) report.skipped.push({ path: row.path, reason: "Deletion cancelled." });
+        return { cancelled: true, deleted: 0, report };
+      }
+      let deleted = 0;
+      for (let index = 0; index < eligible.length; index += 1) {
+        const row = eligible[index];
+        this.emit("deletion", { phase: "deleting", completed: deleted, total: eligible.length, path: row.path });
+        try {
+          await this.client.delete(row.id, row.eTag);
+        } catch (error) {
+          report.failed.push({ path: row.path, reason: `Deletion failed; its state may be uncertain: ${error.message}` });
+          for (const pending of eligible.slice(index + 1)) report.skipped.push({ path: pending.path, reason: "Not attempted after a deletion failure." });
+          this.videos.clear();
+          this.driveId = null;
+          this.scanCreatedAt = null;
+          return { cancelled: false, deleted, invalidated: true, report };
+        }
+        deleted += 1;
+        report.deleted.push({ path: row.path, bytes: row.bytes });
+        this.videos.delete(row.id);
+        this.emit("deletion", { phase: "deleted", completed: deleted, total: eligible.length, id: row.id, path: row.path });
+      }
+      return { cancelled: false, deleted, report };
+    });
+  }
+}
+
+module.exports = { CleanerService, validateSnapshot, validateOneDriveUrl };

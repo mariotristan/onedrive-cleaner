@@ -1,0 +1,443 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { CleanerService } = require("./service");
+const { GraphClient } = require("../onedrive-sizes");
+const tls = require("node:tls");
+const { enableSystemCertificates } = require("./system-ca");
+const { createScanPowerGuard } = require("./scan-power");
+const { writeJson, writeScan, readScan } = require("./scan-file");
+const fs = require("node:fs/promises");
+const os = require("node:os");
+const path = require("node:path");
+
+test("scan and report files round-trip and invalid or oversized scans are rejected", async (t) => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "cleaner-scan-"));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const scanPath = path.join(directory, "scan.json");
+  const reportPath = path.join(directory, "report.json");
+  const snapshot = { version: 1, items: [{ id: "one", name: "video.mp4" }] };
+  await writeScan(scanPath, snapshot);
+  assert.deepEqual(await readScan(scanPath), snapshot);
+  await writeJson(reportPath, { deleted: ["one"], failed: [], skipped: [] });
+  assert.deepEqual(JSON.parse(await fs.readFile(reportPath, "utf8")), { deleted: ["one"], failed: [], skipped: [] });
+  await fs.writeFile(scanPath, "{invalid");
+  await assert.rejects(readScan(scanPath), /not valid JSON/);
+  await fs.truncate(scanPath, 128 * 1024 * 1024 + 1);
+  await assert.rejects(readScan(scanPath), /larger than 128 MiB/);
+  await assert.rejects(readScan(path.join(directory, "missing.json")), { code: "ENOENT" });
+});
+
+const clientId = "00000000-0000-0000-0000-000000000000";
+const items = [
+  { id: "one", path: "/one.mp4", bytes: 42, type: "File", isVideo: true, eTag: '"one"', modifiedAt: "2020-01-01T00:00:00Z", parentRefId: "root-id" },
+  { id: "two", path: "/two.mov", bytes: 99, type: "File", isVideo: true, eTag: '"two"', modifiedAt: "2020-01-01T00:00:00Z", parentRefId: "root-id" },
+  { id: "other", path: "/photo.jpg", bytes: 1, type: "File", isVideo: false, eTag: '"other"', modifiedAt: null, parentRefId: "root-id" },
+  { id: "folder", path: "/folder", bytes: 142, type: "Folder" },
+  { id: "shortcut", path: "/shortcut.mp4", bytes: 142, type: "Shortcut" },
+];
+
+test("scan power guard releases blockers after success, failure, cancellation and shutdown", async () => {
+  const active = new Set();
+  const calls = [];
+  let nextId = 0;
+  const guard = createScanPowerGuard({
+    start(type) {
+      calls.push(["start", type]);
+      const id = nextId++;
+      active.add(id);
+      return id;
+    },
+    stop(id) {
+      assert.equal(active.delete(id), true);
+      calls.push(["stop", id]);
+    },
+  });
+  let finish;
+  const pending = guard.run(() => new Promise((resolve) => { finish = resolve; }));
+  assert.deepEqual([...active], [0]);
+  assert.equal(calls[0][1], "prevent-app-suspension");
+  finish("results");
+  assert.equal(await pending, "results");
+  assert.equal(active.size, 0);
+
+  await assert.rejects(guard.run(() => { throw new Error("scan failed"); }), /scan failed/);
+  await assert.rejects(guard.run(async () => { throw new Error("scan cancelled"); }), /scan cancelled/);
+  assert.equal(active.size, 0);
+
+  let finishAtShutdown;
+  const interrupted = guard.run(() => new Promise((resolve) => { finishAtShutdown = resolve; }));
+  assert.equal(active.size, 1);
+  guard.stop();
+  assert.equal(active.size, 0);
+  finishAtShutdown();
+  await interrupted;
+  assert.deepEqual(calls.filter(([action]) => action === "stop").map(([, id]) => id), [0, 1, 2, 3]);
+  await assert.rejects(guard.run(() => {}), /closing/);
+});
+
+test("desktop combines system and existing trusted certificates without disabling validation", () => {
+  const originalGet = tls.getCACertificates;
+  const originalSet = tls.setDefaultCACertificates;
+  const requested = [];
+  let applied;
+  try {
+    tls.getCACertificates = (type) => { requested.push(type); return type === "default" ? ["default-ca"] : ["system-ca"]; };
+    tls.setDefaultCACertificates = (certificates) => { applied = certificates; };
+    enableSystemCertificates();
+    assert.deepEqual(requested, ["default", "system"]);
+    assert.deepEqual(applied, ["default-ca", "system-ca"]);
+  } finally {
+    tls.getCACertificates = originalGet;
+    tls.setDefaultCACertificates = originalSet;
+  }
+});
+
+function fixture({ confirm = async () => true, deleteItem = async () => {}, getItem } = {}) {
+  const events = [];
+  const deleted = [];
+  const service = new CleanerService({
+    emit: (type, data) => events.push({ type, ...data }),
+    confirm,
+    createClient: (_id, onSignIn) => ({
+      signIn: async () => onSignIn("Device code", { verificationUri: "https://www.microsoft.com/link", userCode: "CODE1", expiresAt: Date.now() + 30000 }),
+      get: async (url) => {
+        if (url.includes("/me/drive?")) return { id: "drive-one", quota: { used: 100, total: 1000 } };
+        const id = decodeURIComponent(url.match(/\/items\/([^?]+)/)[1]);
+        if (getItem) return getItem(id);
+        const row = items.find((item) => item.id === id);
+        return { id, name: row.path.split("/").pop(), size: row.bytes, file: {}, eTag: row.eTag, parentReference: { id: row.parentRefId }, webUrl: "https://onedrive.live.com/?id=test" };
+      },
+      delete: async (id, tag) => { await deleteItem(id, tag); deleted.push(id); },
+    }),
+    scanDrive: async (_client, progress) => {
+      progress({ items: 3, videos: 2, completedFolders: 1, pendingFolders: 0 }, "complete");
+      return items;
+    },
+  });
+  return { service, events, deleted };
+}
+
+test("desktop scans every file type but excludes folders and shortcuts", async () => {
+  const { service, events } = fixture();
+  await assert.rejects(service.signIn("bad-id"), /valid application/);
+  await assert.rejects(service.scan(), /Sign in/);
+  await service.signIn(clientId);
+  assert.deepEqual((await service.scan()).map((item) => item.id), ["one", "two", "other"]);
+  assert.deepEqual(events.filter((event) => event.type === "scan" && event.phase !== "storage"), [
+    { type: "scan", items: 3, videos: 2, completedFolders: 1, pendingFolders: 0, phase: "complete" },
+  ]);
+});
+
+test("cancelled scan discards results and suppresses late progress even if traversal resolves", async () => {
+  const { service, events } = fixture();
+  await service.signIn(clientId);
+  let finish;
+  let report;
+  let signal;
+  service.scanDrive = (_client, progress, abortSignal) => {
+    report = progress;
+    signal = abortSignal;
+    return new Promise((resolve) => { finish = resolve; });
+  };
+  const pending = service.scan(7);
+  await new Promise((resolve) => setImmediate(resolve));
+  report({ items: 1 }, "update");
+  service.cancelScan();
+  assert.equal(signal.aborted, true);
+  report({ items: 2 }, "update");
+  finish(items);
+  await assert.rejects(pending, /Scan cancelled/);
+  assert.deepEqual(events.filter((event) => event.type === "scan" && event.phase !== "storage"), [{ type: "scan", items: 1, phase: "update", scanId: 7 }]);
+  await assert.rejects(service.delete(["one"], "DELETE"), /valid files/);
+  assert.equal(service.busy, false);
+});
+
+test("desktop deletion requires valid scanned selections, exact phrase and final confirmation", async () => {
+  let confirmed = 0;
+  const { service, deleted } = fixture({ confirm: async (count, bytes) => {
+    confirmed += 1;
+    assert.equal(count, 2);
+    assert.equal(bytes, "141");
+    return false;
+  } });
+  await service.signIn(clientId);
+  await service.scan();
+  await assert.rejects(service.delete(["one"], "delete"), /Type DELETE/);
+  await assert.rejects(service.delete(["folder"], "DELETE"), /valid files/);
+  await assert.rejects(service.delete(["shortcut"], "DELETE"), /valid files/);
+  await assert.rejects(service.delete(["one", "one"], "DELETE"), /valid files/);
+  const result = await service.delete(["one", "two"], "DELETE");
+  assert.equal(result.cancelled, true);
+  assert.equal(result.deleted, 0);
+  assert.equal(result.report.skipped.length, 2);
+  assert.equal(confirmed, 1);
+  assert.deepEqual(deleted, []);
+});
+
+test("desktop deletes selected non-video files only", async () => {
+  const { service, deleted } = fixture();
+  await service.signIn(clientId);
+  await service.scan();
+  await service.delete(["other"], "DELETE");
+  assert.deepEqual(deleted, ["other"]);
+});
+
+test("saved scans omit credentials and links, require the matching drive, and recheck versions", async () => {
+  const { service, deleted } = fixture({ getItem: (id) => {
+    const row = items.find((item) => item.id === id);
+    return { id, name: row.path.slice(1), size: row.bytes, file: {}, eTag: id === "one" ? '"changed"' : row.eTag, parentReference: { id: row.parentRefId } };
+  } });
+  await service.signIn(clientId);
+  await service.scan();
+  const snapshot = service.snapshot();
+  assert.equal(snapshot.driveId, "drive-one");
+  assert.equal(snapshot.files.length, 3);
+  assert.equal(JSON.stringify(snapshot).includes("token"), false);
+  assert.equal(JSON.stringify(snapshot).includes("webUrl"), false);
+  await assert.rejects(service.loadSnapshot({ ...snapshot, driveId: "other-drive" }), /different OneDrive/);
+  await assert.rejects(service.loadSnapshot({ ...snapshot, files: [...snapshot.files, snapshot.files[0]] }), /Invalid file/);
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "cleaner-scan-test-"));
+  const scanPath = path.join(dir, "scan.json");
+  try {
+    await writeScan(scanPath, snapshot);
+    await service.loadSnapshot(await readScan(scanPath));
+    const result = await service.delete(["one", "two"], "DELETE");
+    assert.deepEqual(deleted, ["two"]);
+    assert.deepEqual(result.report.deleted.map((row) => row.path), ["/two.mov"]);
+    assert.match(result.report.skipped[0].reason, /changed/);
+    await fs.writeFile(scanPath, "{", "utf8");
+    await assert.rejects(readScan(scanPath), /not valid JSON/);
+  } finally {
+    await fs.unlink(scanPath);
+    await fs.rmdir(dir);
+  }
+});
+
+test("verification failures stop before deletion and report failures and skips", async () => {
+  let confirmed = false;
+  const { service, deleted } = fixture({
+    confirm: async () => { confirmed = true; return true; },
+    getItem: (id) => {
+      if (id === "two") throw new Error("offline");
+      const row = items.find((item) => item.id === id);
+      return { id, name: row.path.slice(1), size: row.bytes, file: {}, eTag: row.eTag, parentReference: { id: row.parentRefId } };
+    },
+  });
+  await service.signIn(clientId);
+  await service.scan();
+  const result = await service.delete(["one", "two", "other"], "DELETE");
+  assert.equal(confirmed, false);
+  assert.deepEqual(deleted, []);
+  assert.equal(result.invalidated, true);
+  assert.deepEqual(result.report.failed.map((row) => row.path), ["/two.mov"]);
+  assert.deepEqual(result.report.skipped.map((row) => row.path), ["/one.mp4", "/photo.jpg"]);
+});
+
+test("missing version metadata, moved files, and missing files are skipped", async () => {
+  const { service, deleted } = fixture({ getItem: (id) => {
+    if (id === "other") throw Object.assign(new Error("not found"), { status: 404 });
+    const row = items.find((item) => item.id === id);
+    return { id, name: row.path.slice(1), size: row.bytes, file: {}, eTag: row.eTag, parentReference: { id: "different-parent" } };
+  } });
+  await service.signIn(clientId);
+  await service.scan();
+  const snapshot = service.snapshot();
+  snapshot.files.find((row) => row.id === "one").eTag = null;
+  await service.loadSnapshot(snapshot);
+  const result = await service.delete(["one", "two", "other"], "DELETE");
+  assert.deepEqual(deleted, []);
+  assert.equal(result.report.skipped.length, 3);
+  assert.match(result.report.skipped[0].reason, /Version or parent/);
+  assert.match(result.report.skipped[1].reason, /changed/);
+  assert.match(result.report.skipped[2].reason, /no longer exists/);
+});
+
+test("storage returns explicit unavailable quota and rejects missing drive identity", async () => {
+  const { service } = fixture();
+  await service.signIn(clientId);
+  service.client.get = async () => ({ id: "drive-one", quota: {} });
+  assert.deepEqual(await service.storage(), { driveId: "drive-one", quota: null });
+  service.client.get = async () => ({ quota: { used: 1, total: 10 } });
+  await assert.rejects(service.storage(), /drive ID/);
+});
+
+test("deletion uses the verified version and reports untouched files after failure", async () => {
+  const tags = [];
+  const { service } = fixture({ deleteItem: async (id, tag) => {
+    tags.push([id, tag]);
+    if (id === "two") throw new Error("precondition failed");
+  } });
+  await service.signIn(clientId);
+  await service.scan();
+  const result = await service.delete(["one", "two", "other"], "DELETE");
+  assert.deepEqual(tags, [["one", '"one"'], ["two", '"two"']]);
+  assert.deepEqual(result.report.deleted.map((row) => row.path), ["/one.mp4"]);
+  assert.deepEqual(result.report.failed.map((row) => row.path), ["/two.mov"]);
+  assert.deepEqual(result.report.skipped.map((row) => row.path), ["/photo.jpg"]);
+  assert.equal(result.invalidated, true);
+});
+
+test("file inspection accepts only live validated OneDrive links", async () => {
+  let webUrl = "https://onedrive.live.com/?id=123";
+  const { service } = fixture({ getItem: (id) => ({ id, file: {}, webUrl }) });
+  await service.signIn(clientId);
+  await service.scan();
+  assert.equal(await service.fileUrl("one"), webUrl);
+  webUrl = "https://onedrive.live.com.evil.example/";
+  await assert.rejects(service.fileUrl("one"), /unexpected file link/);
+  await assert.rejects(service.fileUrl("missing"), /current scan/);
+});
+
+test("desktop deletion reports progress and requires rescan after a failure", async () => {
+  const { service, deleted, events } = fixture({
+    deleteItem: async (id) => { if (id === "two") throw new Error("network error"); },
+  });
+  await service.signIn(clientId);
+  await service.scan();
+  const result = await service.delete(["one", "two"], "DELETE");
+  assert.equal(result.deleted, 1);
+  assert.equal(result.invalidated, true);
+  assert.match(result.report.failed[0].reason, /state may be uncertain/);
+  assert.deepEqual(deleted, ["one"]);
+  assert.deepEqual(events.filter((event) => event.type === "deletion" && event.phase !== "checking").map(({ phase, completed, total }) =>
+    [phase, completed, total]), [["deleting", 0, 2], ["deleted", 1, 2], ["deleting", 1, 2]]);
+  await assert.rejects(service.delete(["two"], "DELETE"), /latest scan/);
+});
+
+test("desktop blocks concurrent operations", async () => {
+  let release;
+  const service = new CleanerService({
+    emit: () => {},
+    confirm: async () => true,
+    createClient: () => ({ signIn: () => new Promise((resolve) => { release = resolve; }) }),
+  });
+  const signingIn = service.signIn(clientId);
+  await assert.rejects(service.scan(), /already in progress/);
+  release();
+  await signingIn;
+});
+
+test("failed account switch clears the previous session and scanned selection", async () => {
+  const { service } = fixture();
+  await service.signIn(clientId);
+  await service.scan();
+  await assert.rejects(service.signIn("invalid"), /valid application/);
+  await assert.rejects(service.scan(), /Sign in/);
+  await assert.rejects(service.delete(["one"], "DELETE"), /Sign in/);
+});
+
+test("replacing or retrying device sign-in obtains a fresh code", async () => {
+  const originalFetch = global.fetch;
+  const events = [];
+  const tokenCodes = [];
+  const verificationUris = [];
+  let requests = 0;
+  global.fetch = async (url, options) => {
+    if (url.endsWith("/devicecode")) {
+      requests += 1;
+      return { ok: true, json: async () => ({
+        device_code: `device${requests}`, user_code: `CODE${requests}`, message: `Use code CODE${requests}`,
+        verification_uri: requests === 1 ? "https://microsoft.com/devicelogin" : "https://www.microsoft.com/link",
+        expires_in: 30, interval: requests === 1 ? 60 : "0",
+      }) };
+    }
+    tokenCodes.push(options.body.get("device_code"));
+    if (requests === 2) return { ok: false, json: async () => ({ error: "expired_token" }) };
+    return { ok: true, json: async () => ({ access_token: "mock", expires_in: 3600 }) };
+  };
+  let service;
+  service = new CleanerService({
+    emit: (type, data) => {
+      events.push({ type, ...data });
+      verificationUris.push(service.verificationUri());
+    },
+    confirm: async () => false,
+    createClient: (id, onSignIn) => new GraphClient(id, true, onSignIn),
+  });
+  try {
+    const first = service.signIn(clientId);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(service.verificationUri(), "https://microsoft.com/devicelogin");
+    assert.equal(service.deviceCode(), "CODE1");
+    service.cancelSignIn();
+    assert.throws(() => service.deviceCode(), /No active sign-in code/);
+    await assert.rejects(first, /abort/i);
+    assert.throws(() => service.verificationUri(), /No active sign-in code/);
+    await assert.rejects(service.signIn(clientId), /Sign-in code expired/);
+    await service.signIn(clientId);
+    assert.deepEqual(events.map((event) => event.message), ["Use code CODE1", "Use code CODE2", "Use code CODE3"]);
+    assert.deepEqual(verificationUris, [
+      "https://microsoft.com/devicelogin", "https://www.microsoft.com/link", "https://www.microsoft.com/link",
+    ]);
+    assert.deepEqual(tokenCodes, ["device2", "device3"]);
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test("desktop opens only the active code's Microsoft verification URI", async () => {
+  const events = [];
+  let release;
+  const service = new CleanerService({
+    emit: (type, data) => events.push({ type, ...data }),
+    confirm: async () => false,
+    createClient: (_id, onSignIn) => ({
+      signIn: async (signal) => {
+        onSignIn("Visit https://www.microsoft.com/link and enter CODE", {
+          verificationUri: "https://www.microsoft.com/link", userCode: "CODE", expiresAt: Date.now() + 10000,
+        });
+        await new Promise((resolve, reject) => {
+          release = resolve;
+          signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+        });
+      },
+    }),
+  });
+  const signIn = service.signIn(clientId);
+  assert.equal(service.verificationUri(), "https://www.microsoft.com/link");
+  assert.equal(service.deviceCode(), "CODE");
+  assert.match(events[0].message, /CODE/);
+  release();
+  await signIn;
+  assert.throws(() => service.verificationUri(), /No active sign-in code/);
+  assert.throws(() => service.deviceCode(), /No active sign-in code/);
+});
+
+test("desktop rejects unexpected verification URLs and expires pending codes", async () => {
+  for (const uri of ["https://microsoft.com.evil.example/link", "http://www.microsoft.com/link", "https://www.microsoft.com/link?next=evil"]) {
+    const service = new CleanerService({
+      emit: () => assert.fail("must not display untrusted URL"),
+      confirm: async () => false,
+      createClient: (_id, onSignIn) => ({ signIn: async () => onSignIn("code", { verificationUri: uri, expiresAt: Date.now() + 10000 }) }),
+    });
+
+    await assert.rejects(service.signIn(clientId), /unexpected sign-in address/);
+  }
+  const service = new CleanerService({
+    emit: () => {},
+    confirm: async () => false,
+    createClient: (_id, onSignIn) => ({
+      signIn: async (signal) => {
+        onSignIn("code", { verificationUri: "https://www.microsoft.com/link", userCode: "CODE", expiresAt: Date.now() + 20 });
+        await new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true }));
+      },
+    }),
+  });
+  const signIn = service.signIn(clientId);
+  assert.equal(service.verificationUri(), "https://www.microsoft.com/link");
+  await assert.rejects(signIn, /Sign-in code expired/);
+  assert.throws(() => service.verificationUri(), /No active sign-in code/);
+  assert.throws(() => service.deviceCode(), /No active sign-in code/);
+});
+
+test("desktop rejects a missing sign-in code instead of exposing an unusable copy control", async () => {
+  const service = new CleanerService({
+    emit: () => assert.fail("must not emit an invalid code"),
+    confirm: async () => false,
+    createClient: (_id, onSignIn) => ({
+      signIn: async () => onSignIn("code", { verificationUri: "https://www.microsoft.com/link", expiresAt: Date.now() + 10000 }),
+    }),
+  });
+  await assert.rejects(service.signIn(clientId), /invalid sign-in code/);
+  assert.throws(() => service.deviceCode(), /No active sign-in code/);
+});

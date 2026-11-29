@@ -1,0 +1,542 @@
+const $ = (id) => document.getElementById(id);
+let videos = [];
+let selected = new Set();
+let connected = false;
+let scanned = false;
+let busy = false;
+let scanning = false;
+let scanCancelling = false;
+let scanId = 0;
+let signInOperation = null;
+let requestingNewCode = false;
+let deviceCodeTimer;
+let deviceCodeVersion = 0;
+const photoExtensions = new Set([".jpg", ".jpeg", ".png", ".gif", ".heic", ".heif", ".webp", ".tif", ".tiff", ".bmp", ".raw"]);
+const documentExtensions = new Set([".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".txt", ".rtf", ".odt", ".ods", ".odp"]);
+
+function clearDeviceCode() {
+  clearTimeout(deviceCodeTimer);
+  deviceCodeVersion += 1;
+  $("device-code").textContent = "";
+  $("copy-code").disabled = true;
+  $("copy-feedback").textContent = "";
+}
+
+function formatSize(bytes) {
+  let value = Number(bytes);
+  const units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${unit ? value.toFixed(2) : value} ${units[unit]}`;
+}
+
+function setStatus(message, error = false) {
+  message = message.replace(/^(Scan failed: )?Error invoking remote method '[^']+': (?:Error|TypeError): /, "$1");
+  $("status").textContent = message;
+  $("status").parentElement.classList.toggle("error", error);
+}
+
+function selectedRows() {
+  return videos.filter((video) => selected.has(video.id));
+}
+
+function totalBytes(rows) {
+  return rows.reduce((sum, row) => sum + BigInt(row.bytes), 0n);
+}
+
+function updateControls() {
+  $("signin-button").textContent = connected ? "Switch account" : "Connect account";
+  $("signin-button").disabled = busy;
+  $("client-id").disabled = busy;
+  $("scan-button-label").textContent = scanCancelling ? "Stopping scan..." : scanning ? "Abort scan" : "Scan OneDrive";
+  $("scan-button").disabled = scanning ? scanCancelling : busy || !connected;
+  $("filter").disabled = busy || !scanned;
+  for (const id of ["file-kind", "extension", "min-size", "sort", "quick-filter"]) $(id).disabled = busy || !scanned;
+  $("save-scan").disabled = busy || !scanned;
+  $("load-scan").disabled = busy || !connected;
+  $("save-report").disabled = busy;
+  $("clear-selection").disabled = busy || !selected.size;
+  $("confirmation").disabled = busy || !scanned || !selected.size;
+  $("delete-button").disabled = busy || !scanned || !selected.size || $("confirmation").value !== "DELETE";
+  $("select-visible").disabled = busy || !scanned || !visibleVideos().length;
+}
+
+function visibleVideos() {
+  const query = $("filter").value.trim().toLocaleLowerCase();
+  const quick = $("quick-filter").value;
+  const oldCutoff = new Date();
+  oldCutoff.setFullYear(oldCutoff.getFullYear() - 1);
+  const result = videos.filter((video) =>
+    video.path.toLocaleLowerCase().includes(query) &&
+    ($("file-kind").value === "all" || video.isVideo) &&
+    (!$("extension").value || extensionOf(video) === $("extension").value) &&
+    video.bytes >= Number($("min-size").value) &&
+    (quick !== "old" || (video.modifiedAt && Date.parse(video.modifiedAt) < oldCutoff.getTime())) &&
+    (quick !== "photos" || photoExtensions.has(extensionOf(video))) &&
+    (quick !== "documents" || documentExtensions.has(extensionOf(video))) &&
+    (quick !== "videos" || video.isVideo)
+  ).sort((a, b) => {
+    const order = $("sort").value;
+    if (order === "smallest") return a.bytes - b.bytes || a.path.localeCompare(b.path);
+    if (order === "name") return a.path.localeCompare(b.path);
+    if (order === "type") return extensionOf(a).localeCompare(extensionOf(b)) || b.bytes - a.bytes;
+    return b.bytes - a.bytes || a.path.localeCompare(b.path);
+  });
+  return quick === "largest" ? result.sort((a, b) => b.bytes - a.bytes || a.path.localeCompare(b.path)).slice(0, 50) : result;
+}
+
+function showStorage(quota) {
+  const meter = $("quota-meter");
+  if (!quota) {
+    $("quota-label").textContent = "Storage quota unavailable";
+    meter.hidden = true;
+    return;
+  }
+  $("quota-label").textContent = `${formatSize(quota.used)} used of ${formatSize(quota.total)}`;
+  meter.max = quota.total;
+  meter.value = Math.min(quota.used, quota.total);
+  meter.hidden = false;
+}
+
+function installResults(files) {
+  videos = files;
+  selected.clear();
+  $("confirmation").value = "";
+  const options = [new Option("All extensions", ""), ...[...new Set(videos.map(extensionOf))].sort().map((extension) => new Option(extension, extension))];
+  $("extension").replaceChildren(...options);
+  scanned = true;
+}
+
+function showReport(report) {
+  if (!report) return;
+  $("deletion-report").hidden = false;
+  $("deletion-report").open = true;
+  $("report-summary").textContent = `Deletion report: ${report.deleted.length} deleted, ${report.failed.length} failed, ${report.skipped.length} skipped`;
+  const list = document.createDocumentFragment();
+  for (const [label, rows] of [["Deleted", report.deleted], ["Failed", report.failed], ["Skipped", report.skipped]]) {
+    for (const row of rows) list.append(element("div", "", `${label}: ${row.path}${row.reason ? ` — ${row.reason}` : ""}`));
+  }
+  $("report-list").replaceChildren(list);
+}
+
+function extensionOf(file) {
+  const name = file.path.split("/").pop();
+  const dot = name.lastIndexOf(".");
+  return dot > 0 && dot < name.length - 1 ? name.slice(dot).toLowerCase() : "(none)";
+}
+
+function element(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function fileIcon(isVideo) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("width", "16");
+  svg.setAttribute("height", "16");
+  svg.setAttribute("aria-hidden", "true");
+  const shapes = isVideo
+    ? [["rect", { x: "1.5", y: "3.5", width: "13", height: "9", rx: "1.5", fill: "none", stroke: "currentColor" }], ["path", { d: "M6.5 6v4l3.5-2z", fill: "currentColor" }]]
+    : [["path", { d: "M4 1.5h5l3.5 3.5v9.5h-8.5z M9 1.5V5h3.5", fill: "none", stroke: "currentColor", "stroke-linejoin": "round" }]];
+  for (const [tag, attributes] of shapes) {
+    const shape = document.createElementNS(ns, tag);
+    for (const [name, value] of Object.entries(attributes)) shape.setAttribute(name, value);
+    svg.append(shape);
+  }
+  const icon = element("span", `file-icon${isVideo ? " video" : ""}`);
+  icon.append(svg);
+  return icon;
+}
+
+function nameCell(file) {
+  const cell = element("td", "path");
+  cell.title = file.path;
+  const slash = file.path.lastIndexOf("/");
+  const text = element("span", "file-text");
+  text.append(element("span", "file-name", file.path.slice(slash + 1)), element("span", "file-folder", slash > 0 ? file.path.slice(0, slash) : "OneDrive root"));
+  const wrapper = element("div", "file");
+  wrapper.append(fileIcon(file.isVideo), text);
+  cell.append(wrapper);
+  return cell;
+}
+
+function typeCell(file) {
+  const extension = extensionOf(file);
+  return element("td", "type-column", extension === "(none)" ? "—" : extension.slice(1));
+}
+
+function sizeCell(file, largest) {
+  const cell = element("td", "size-column", formatSize(file.bytes));
+  cell.title = `${file.bytes} bytes`;
+  const track = element("span", "size-track");
+  const fill = element("span", "size-fill");
+  fill.style.width = `${largest ? Math.max(2, (file.bytes / largest) * 100) : 0}%`;
+  track.append(fill);
+  cell.append(track);
+  return cell;
+}
+
+function openCell(file) {
+  const cell = element("td", "open-column");
+  const button = element("button", "button subtle", "Open");
+  button.type = "button";
+  button.disabled = busy;
+  button.setAttribute("aria-label", `Open ${file.path} in OneDrive`);
+  button.addEventListener("click", async (event) => {
+    event.stopPropagation();
+    try { await window.cleaner.openFile(file.id); }
+    catch (error) { setStatus(`Could not open file: ${error.message}`, true); }
+  });
+  cell.append(button);
+  return cell;
+}
+
+function render() {
+  const visible = visibleVideos();
+  const chosen = selectedRows();
+  $("video-count").textContent = scanned ? String(videos.length) : "—";
+  $("video-size").textContent = scanned ? formatSize(totalBytes(videos)) : "—";
+  $("selected-count").textContent = `${chosen.length} files`;
+  $("selected-size").textContent = formatSize(totalBytes(chosen));
+  $("potential-space").textContent = `Potential space to recover: ${formatSize(totalBytes(chosen))}`;
+  $("visible-count").textContent = scanned ? `${visible.length} of ${videos.length} shown` : "No scan yet";
+  $("select-visible").checked = visible.length > 0 && visible.every((video) => selected.has(video.id));
+  $("select-visible").indeterminate = visible.some((video) => selected.has(video.id)) && !$("select-visible").checked;
+  const visibleIds = new Set(visible.map((file) => file.id));
+  const hiddenCount = chosen.filter((file) => !visibleIds.has(file.id)).length;
+  $("hidden-selection").textContent = hiddenCount ? `${hiddenCount} selected file(s) hidden by filters. They are still included in deletion.` : "";
+
+  const list = $("video-list");
+  list.replaceChildren();
+  const fragment = document.createDocumentFragment();
+  const largest = videos.reduce((max, file) => Math.max(max, file.bytes), 0);
+  for (const video of visible) {
+    const row = document.createElement("tr");
+    row.classList.toggle("selected", selected.has(video.id));
+    row.classList.toggle("is-video", Boolean(video.isVideo));
+    const selectCell = document.createElement("td");
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.checked = selected.has(video.id);
+    checkbox.disabled = busy;
+    checkbox.setAttribute("aria-label", `Select ${video.path}`);
+    checkbox.addEventListener("change", () => {
+      if (checkbox.checked) selected.add(video.id);
+      else selected.delete(video.id);
+      $("confirmation").value = "";
+      render();
+    });
+    row.addEventListener("click", (event) => {
+      if (event.target !== checkbox && !checkbox.disabled) checkbox.click();
+    });
+    selectCell.append(checkbox);
+    row.append(selectCell, nameCell(video), typeCell(video), sizeCell(video, largest), openCell(video));
+    fragment.append(row);
+  }
+  list.append(fragment);
+  $("empty").hidden = visible.length > 0;
+  $("empty").firstElementChild.textContent = scanning ? "Scanning your OneDrive" : scanned ? "No files match these filters" : "Your files will appear here";
+  $("empty").lastElementChild.textContent = scanning ? "Files will appear after the scan completes." : scanned ? "Try another search or scan again." : connected ? "Select Scan OneDrive to find files." : "Connect your account, then start a scan.";
+  $("selection-review").hidden = !chosen.length;
+  const review = document.createDocumentFragment();
+  for (const video of chosen) {
+    const item = document.createElement("div");
+    item.textContent = `${video.path} — ${formatSize(video.bytes)}`;
+    review.append(item);
+  }
+  $("selected-list").replaceChildren(review);
+  updateControls();
+}
+
+async function operation(work) {
+  busy = true;
+  updateControls();
+  render();
+  try {
+    await work();
+  } catch (error) {
+    setStatus(error.message, true);
+  } finally {
+    busy = false;
+    $("progress").hidden = true;
+    $("progress-value").textContent = "";
+    render();
+  }
+}
+
+function startSignIn() {
+  signInOperation = operation(async () => {
+    connected = false;
+    scanned = false;
+    videos = [];
+    selected.clear();
+    $("quota-label").textContent = "Connect to view quota";
+    $("quota-meter").hidden = true;
+    $("deletion-report").hidden = true;
+    $("confirmation").value = "";
+    $("connection-state").textContent = "Not connected";
+    $("connection-state").classList.remove("connected");
+    render();
+    $("device-panel").hidden = true;
+    $("device-message").textContent = "";
+    clearDeviceCode();
+    setStatus("Starting secure device sign-in...");
+    $("progress").removeAttribute("value");
+    $("progress").setAttribute("aria-label", "Signing in");
+    $("progress").hidden = false;
+    try {
+      await window.cleaner.signIn($("client-id").value.trim());
+    } catch (error) {
+      $("device-panel").hidden = true;
+      $("device-message").textContent = "";
+      clearDeviceCode();
+      if (requestingNewCode) return;
+      if (/sign-in code expired/i.test(error.message)) {
+        throw new Error("Sign-in code expired. Select Connect account to get a new code.");
+      }
+      throw error;
+    }
+    connected = true;
+    $("connection-state").textContent = "Connected";
+    $("connection-state").classList.add("connected");
+    $("device-panel").hidden = true;
+    clearDeviceCode();
+    setStatus("Connected. Select Scan OneDrive to find files.");
+    try {
+      const storage = await window.cleaner.storage();
+      showStorage(storage.quota);
+      if (!storage.quota) setStatus("Connected, but OneDrive did not provide storage quota. You can scan files.");
+    } catch (error) {
+      showStorage(null);
+      setStatus(`Connected, but storage quota could not be loaded: ${error.message}`, true);
+    }
+  });
+  return signInOperation;
+}
+
+$("signin-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (!busy) startSignIn();
+});
+
+$("new-code").addEventListener("click", async () => {
+  if (requestingNewCode || !signInOperation) return;
+  requestingNewCode = true;
+  $("new-code").disabled = true;
+  $("device-panel").hidden = true;
+  $("device-message").textContent = "";
+  clearDeviceCode();
+  setStatus("Requesting a new sign-in code...");
+  try {
+    await window.cleaner.cancelSignIn();
+    await signInOperation;
+    requestingNewCode = false;
+    startSignIn();
+  } catch (error) {
+    setStatus(error.message, true);
+  } finally {
+    requestingNewCode = false;
+    $("new-code").disabled = false;
+  }
+});
+
+$("open-signin").addEventListener("click", () => {
+  window.cleaner.openSignIn().catch((error) => setStatus(error.message, true));
+});
+
+$("open-app-registrations").addEventListener("click", async () => {
+  $("setup-feedback").textContent = "";
+  try {
+    await window.cleaner.openAppRegistrations();
+  } catch (error) {
+    $("setup-feedback").textContent = `Could not open app registrations: ${error.message}`;
+  }
+});
+
+$("copy-code").addEventListener("click", async () => {
+  const version = deviceCodeVersion;
+  $("copy-code").disabled = true;
+  try {
+    await window.cleaner.copySignInCode();
+    if (version === deviceCodeVersion) $("copy-feedback").textContent = "Code copied.";
+  } catch (error) {
+    if (version === deviceCodeVersion) $("copy-feedback").textContent = `Could not copy code: ${error.message}`;
+  } finally {
+    if (version === deviceCodeVersion) $("copy-code").disabled = false;
+  }
+});
+
+$("scan-button").addEventListener("click", async () => {
+  if (scanning) {
+    if (scanCancelling) return;
+    scanCancelling = true;
+    updateControls();
+    setStatus("Stopping scan...");
+    try {
+      await window.cleaner.cancelScan();
+    } catch (error) {
+      if (scanning) {
+        scanCancelling = false;
+        updateControls();
+        setStatus(`Could not stop the scan: ${error.message}`, true);
+      }
+    }
+    return;
+  }
+  if (busy || !connected) return;
+  scanning = true;
+  const currentScanId = ++scanId;
+  await operation(async () => {
+    scanned = false;
+    videos = [];
+    selected.clear();
+    $("confirmation").value = "";
+    $("deletion-report").hidden = true;
+    render();
+    $("progress").removeAttribute("value");
+    $("progress").setAttribute("aria-label", "Scanning OneDrive");
+    $("progress").hidden = false;
+    setStatus("Starting scan...");
+    try {
+      const results = await window.cleaner.scan(currentScanId);
+      if (scanCancelling) {
+        setStatus("Scan cancelled. No results were kept.");
+        return;
+      }
+      installResults(results);
+      setStatus(`Scan complete. Found ${videos.length} files. Review the results before deleting.`);
+    } catch (error) {
+      if (scanCancelling && /Scan cancelled\./i.test(error.message)) {
+        setStatus("Scan cancelled. No results were kept.");
+      } else {
+        throw new Error(`Scan failed: ${error.message}`);
+      }
+    } finally {
+      scanning = false;
+      scanCancelling = false;
+    }
+  });
+});
+
+function filtersChanged() {
+  $("confirmation").value = "";
+  render();
+}
+$("filter").addEventListener("input", filtersChanged);
+for (const id of ["file-kind", "extension", "min-size", "sort"]) $(id).addEventListener("change", filtersChanged);
+$("quick-filter").addEventListener("change", () => {
+  if ($("quick-filter").value !== "all") {
+    $("file-kind").value = "all";
+    $("extension").value = "";
+    $("min-size").value = "0";
+    if ($("quick-filter").value === "largest") $("sort").value = "largest";
+  }
+  filtersChanged();
+});
+$("save-scan").addEventListener("click", () => operation(async () => {
+  if (await window.cleaner.saveScan()) setStatus("Scan saved. The file contains private file names and IDs.");
+}));
+$("load-scan").addEventListener("click", () => operation(async () => {
+  const result = await window.cleaner.loadScan();
+  if (!result) return;
+  installResults(result.files);
+  $("deletion-report").hidden = true;
+  setStatus(`Saved scan from ${new Date(result.createdAt).toLocaleString()} opened. Files are rechecked before deletion.`);
+}));
+$("save-report").addEventListener("click", () => operation(async () => {
+  if (await window.cleaner.saveReport()) setStatus("Deletion report saved. It contains private file names.");
+}));
+$("clear-selection").addEventListener("click", () => {
+  selected.clear();
+  filtersChanged();
+});
+$("select-visible").addEventListener("change", () => {
+  for (const video of visibleVideos()) {
+    if ($("select-visible").checked) selected.add(video.id);
+    else selected.delete(video.id);
+  }
+  $("confirmation").value = "";
+  render();
+});
+$("confirmation").addEventListener("input", updateControls);
+$("delete-button").addEventListener("click", () => operation(async () => {
+  const ids = [...selected];
+  const phrase = $("confirmation").value;
+  $("confirmation").value = "";
+  $("progress").max = ids.length;
+  $("progress").value = 0;
+  $("progress").setAttribute("aria-label", "Moving selected files to the recycle bin");
+  $("progress").hidden = false;
+  setStatus("Waiting for final confirmation...");
+  try {
+    const result = await window.cleaner.delete(ids, phrase);
+    showReport(result.report);
+    if (result.invalidated) {
+      scanned = false;
+      videos = [];
+      selected.clear();
+      setStatus("Deletion stopped. Review the report and scan again before deleting more files.", true);
+    } else {
+      setStatus(result.cancelled ? "Cancelled. Nothing was deleted." : `Moved ${result.deleted} file(s) to the recycle bin. Review the deletion report for skipped files.`);
+    }
+    if (result.deleted) {
+      try { showStorage((await window.cleaner.storage()).quota); }
+      catch (error) {
+        showStorage(null);
+        setStatus(`${result.invalidated ? "Deletion stopped" : "Deletion completed"}, but storage quota could not be refreshed: ${error.message}. Review the report.`, true);
+      }
+    }
+  } catch (error) {
+    scanned = false;
+    selected.clear();
+    throw new Error(`${error.message} Scan again before deleting more files.`);
+  }
+}));
+
+window.cleaner.onProgress(({ type, data }) => {
+  if (type === "signin") {
+    clearDeviceCode();
+    if (typeof data.userCode !== "string" || !data.userCode || !Number.isFinite(data.expiresAt) || data.expiresAt <= Date.now()) {
+      setStatus("The sign-in code is unavailable or expired. Request a new code.", true);
+      return;
+    }
+    $("device-message").textContent = data.message;
+    $("device-code").textContent = data.userCode;
+    $("copy-code").disabled = false;
+    $("device-panel").hidden = false;
+    deviceCodeTimer = setTimeout(() => {
+      clearDeviceCode();
+      $("device-panel").hidden = true;
+      $("device-message").textContent = "";
+      setStatus("Sign-in code expired. Select Connect account to get a new code.", true);
+    }, data.expiresAt - Date.now());
+    setStatus("Waiting for you to finish signing in.");
+  } else if (type === "storage") {
+    if (data.scanId === undefined || (scanning && !scanCancelling && data.scanId === scanId)) showStorage(data.quota);
+  } else if (type === "scan" && scanning && !scanCancelling && data.scanId === scanId) {
+    if (data.phase === "storage") {
+      setStatus("Checking OneDrive storage and preparing scan...");
+    } else {
+      setStatus(`Scanning files and folders: ${data.items} items, ${data.videos} videos found. ${data.completedFolders} folders completed; ${data.pendingFolders} queued.`);
+      $("progress-value").textContent = `${data.items} items · ${data.completedFolders} folders`;
+    }
+  } else if (type === "deletion") {
+    $("progress").value = data.completed;
+    $("progress-value").textContent = `${data.completed} / ${data.total}`;
+    setStatus(`${data.phase === "checking" ? "Checking" : data.phase === "deleted" ? "Moved" : "Moving"}: ${data.path}`);
+    if (data.phase === "deleted") {
+      videos = videos.filter((video) => video.id !== data.id);
+      selected.delete(data.id);
+      render();
+    }
+  }
+});
+
+render();

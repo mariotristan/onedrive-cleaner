@@ -1,0 +1,36 @@
+{
+  "name": "onedrive-video-cleaner",
+  "version": "1.0.0",
+  "private": true,
+  "homepage": "https://github.com/mariotristan/onedrive-cleaner",
+  "description": "Review and clean files in a personal OneDrive",
+  "desktopName": "onedrive-file-cleaner.desktop",
+  "main": "desktop/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test onedrive-sizes.test.js desktop/service.test.js desktop/renderer.test.js scripts/publish-release.test.js scripts/coverage-badge.test.js scripts/site.test.js",
+    "test:coverage": "node --test --experimental-test-coverage --test-coverage-lines=90 --test-coverage-include=**/onedrive-sizes.js --test-coverage-include=**/desktop/renderer.js --test-coverage-include=**/desktop/service.js --test-coverage-include=**/desktop/scan-file.js --test-coverage-include=**/desktop/scan-power.js --test-coverage-include=**/desktop/system-ca.js --test-coverage-include=**/scripts/publish-release.js --test-coverage-include=**/scripts/coverage-badge.js onedrive-sizes.test.js desktop/service.test.js desktop/renderer.test.js scripts/publish-release.test.js scripts/coverage-badge.test.js scripts/site.test.js",
+    "coverage:badge": "node scripts/coverage-badge.js",
+    "smoke:desktop": "electron scripts/desktop-smoke.js",
+    "dist:win": "node scripts/prepare-icon.js && electron-builder --win nsis --x64 --publish never",
+    "dist:mac": "node scripts/prepare-icon.js && electron-builder --mac dmg --x64 --arm64 --publish never",
+    "dist:linux": "node scripts/prepare-icon.js && electron-builder --linux AppImage deb --x64 --publish never"
+  },
+  "build": {
+    "appId": "com.onedrivefilecleaner.app",
+    "productName": "OneDrive File Cleaner",
+    "publish": null,
+    "files": ["desktop/**/*", "!desktop/**/*.test.js", "onedrive-sizes.js", "package.json"],
+    "directories": { "output": "dist" },
+    "win": { "target": "nsis", "icon": "build/icon.ico", "artifactName": "OneDrive-File-Cleaner-${version}-win-${arch}.${ext}" },
+    "mac": { "target": "dmg", "icon": "build/icon.icns", "artifactName": "OneDrive-File-Cleaner-${version}-mac-${arch}.${ext}" },
+    "linux": { "target": ["AppImage", "deb"], "icon": "build/icon.png", "category": "Utility", "maintainer": "OneDrive File Cleaner contributors", "syncDesktopName": true, "artifactName": "OneDrive-File-Cleaner-${version}-linux-${arch}.${ext}" },
+    "deb": { "depends": ["libgtk-3-0", "libnotify4", "libnss3", "libnspr4", "libxss1", "libxtst6", "xdg-utils", "libatspi2.0-0", "libuuid1", "libsecret-1-0", "libgbm1", "libxkbcommon0", "libasound2 | libasound2t64"] },
+    "nsis": { "oneClick": true, "perMachine": false }
+  },
+  "devDependencies": {
+    "electron-builder": "^26.18.0",
+    "electron": "^45.5.0",
+    "jsdom": "^26.1.0"
+  }
+}
