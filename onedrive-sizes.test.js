@@ -330,6 +330,19 @@ test("scan follows pages and folders but not shortcuts", async () => {
   ]);
 });
 
+test("scan retains valid OneDrive SHA-1 hashes only for files", async () => {
+  const hash = "ABCDEF0123456789ABCDEF0123456789ABCDEF01";
+  const client = { get: async () => ({ value: [
+    { id: "valid", name: "valid.mp4", size: 2, file: { hashes: { sha1Hash: hash } } },
+    { id: "bad", name: "bad.mp4", size: 2, file: { hashes: { sha1Hash: "bad" } } },
+    { id: "missing", name: "missing.mp4", size: 2, file: {} },
+  ] }) };
+  const rows = await scan(client, () => {});
+  assert.equal(rows.find((row) => row.id === "valid").sha1, hash.toLowerCase());
+  assert.equal(rows.find((row) => row.id === "bad").sha1, undefined);
+  assert.equal(rows.find((row) => row.id === "missing").sha1, undefined);
+});
+
 test("scan progress emits bounded newline updates and a final summary", () => {
   const lines = [];
   let time = 0;

@@ -17,6 +17,8 @@ function setup(overrides = {}) {
     loadClientId: async () => null,
     saveClientId: async () => {},
     clearClientId: async () => {},
+    protection: async () => ({ available: [], protected: [] }),
+    history: async () => ({ entries: [], error: null }),
     openSignIn: async () => {},
     signIn: async (id) => {
       calls.push(["signin", id]);
@@ -42,6 +44,101 @@ function setup(overrides = {}) {
 }
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+test("duplicate groups and nested folder totals update without selecting files", async () => {
+  const hash = "a".repeat(40);
+  const { dom, document, emitProgress } = setup({
+    scan: async () => [
+      { id: "one", path: "/Parent/one.mp4", bytes: 100, isVideo: true, sha1: hash },
+      { id: "two", path: "/Parent/Child/two.mp4", bytes: 100, isVideo: true, sha1: hash },
+      { id: "three", path: "/Parent/Child/three.jpg", bytes: 25, isVideo: false },
+      { id: "four", path: "/other.mp4", bytes: 100, isVideo: true },
+    ],
+  });
+  try {
+    await settle();
+    document.getElementById("signin-form").dispatchEvent(new dom.window.Event("submit", { cancelable: true }));
+    await settle();
+    document.getElementById("scan-button").click();
+    await settle();
+    const folders = document.getElementById("folder-chart").textContent;
+    assert.match(folders, /\/Parent.*225 B/);
+    assert.match(folders, /\/Parent\/Child.*125 B/);
+    assert.match(document.getElementById("duplicate-summary").textContent, /1 matching group\(s\), 2 files/);
+    assert.match(document.getElementById("duplicate-summary").textContent, /\/Parent\/one.mp4/);
+    document.getElementById("show-duplicates").click();
+    assert.match(document.getElementById("visible-count").textContent, /2 of 4/);
+    assert.match(document.getElementById("selected-count").textContent, /^0 files/);
+    emitProgress({ type: "deletion", data: { phase: "deleted", completed: 1, total: 1, id: "one", path: "/Parent/one.mp4" } });
+    assert.match(document.getElementById("duplicate-summary").textContent, /0 matching group/);
+    assert.equal(document.getElementById("show-duplicates").disabled, true);
+  } finally { dom.window.close(); }
+});
+
+test("protected folder controls and aggregate history surface errors and updates", async () => {
+  const folder = { id: "folder", path: "/Private" };
+  let protectedFolders = [];
+  const { dom, document } = setup({
+    protection: async () => ({ available: [folder], protected: protectedFolders }),
+    setProtection: async (_id, enabled) => {
+      protectedFolders = enabled ? [folder] : [];
+      return { available: [folder], protected: protectedFolders };
+    },
+    history: async () => ({ entries: [
+      { createdAt: "2025-01-02T00:00:00Z", fileCount: 2, totalBytes: "100", quotaUsed: null },
+      { createdAt: "2025-01-01T00:00:00Z", fileCount: 1, totalBytes: "20", quotaUsed: 50 },
+    ], error: "Could not save scan history: disk full" }),
+    clearHistory: async () => ({ entries: [], error: null }),
+  });
+  try {
+    await settle();
+    document.getElementById("signin-form").dispatchEvent(new dom.window.Event("submit", { cancelable: true }));
+    await settle();
+    document.getElementById("scan-button").click();
+    await settle();
+    assert.match(document.getElementById("scan-history").textContent, /\+80 B since previous scan/);
+    assert.match(document.getElementById("history-feedback").textContent, /disk full/);
+    const picker = document.getElementById("protect-folder");
+    picker.value = "folder";
+    picker.dispatchEvent(new dom.window.Event("change"));
+    document.getElementById("add-protection").click();
+    await settle();
+    assert.match(document.getElementById("protected-list").textContent, /\/Private/);
+    document.querySelector("#protected-list button").click();
+    await settle();
+    assert.equal(protectedFolders.length, 0);
+    document.getElementById("clear-history").click();
+    await settle();
+    assert.match(document.getElementById("scan-history").textContent, /No recorded scans/);
+  } finally { dom.window.close(); }
+});
+
+test("video preview opens in app and closes without selecting the file", async () => {
+  let closed = 0;
+  const { dom, document, emitProgress } = setup({
+    previewOpen: async () => "cleaner-preview://video/example",
+    previewClose: async () => { closed += 1; },
+  });
+  try {
+    await settle();
+    document.getElementById("signin-form").dispatchEvent(new dom.window.Event("submit", { cancelable: true }));
+    await settle();
+    document.getElementById("scan-button").click();
+    await settle();
+    document.querySelector('button[aria-label="Preview /one.mp4"]').click();
+    await settle();
+    assert.equal(document.getElementById("preview-panel").hidden, false);
+    assert.equal(document.querySelector("#preview-player video").getAttribute("src"), "cleaner-preview://video/example");
+    assert.match(document.getElementById("selected-count").textContent, /^0 files/);
+    emitProgress({ type: "preview-error", data: { message: "Preview unavailable." } });
+    assert.match(document.getElementById("preview-feedback").textContent, /unavailable/);
+    document.getElementById("preview-close").click();
+    await settle();
+    assert.equal(closed, 1);
+    assert.equal(document.getElementById("preview-panel").hidden, true);
+    assert.equal(document.querySelector("#preview-player video"), null);
+  } finally { dom.window.close(); }
+});
 
 test("remember app ID is opt-in, restores, updates after sign-in, and clears on opt-out", async () => {
   const firstId = "01234567-89ab-cdef-0123-456789abcdef";

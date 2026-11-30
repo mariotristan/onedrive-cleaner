@@ -231,6 +231,7 @@ async function scan(client, progress = createScanProgress(), signal) {
           throw new Error(`Missing or invalid size for ${path}.`);
         }
         const video = isVideo(item);
+        const sha1 = item.file?.hashes?.sha1Hash;
         rows.push({
           id: item.id,
           parentId: folder.id,
@@ -242,6 +243,7 @@ async function scan(client, progress = createScanProgress(), signal) {
           eTag: typeof item.eTag === "string" ? item.eTag : null,
           modifiedAt: typeof item.lastModifiedDateTime === "string" ? item.lastModifiedDateTime : null,
           parentRefId: typeof item.parentReference?.id === "string" ? item.parentReference.id : null,
+          ...(type === "File" && typeof sha1 === "string" && /^[0-9a-f]{40}$/i.test(sha1) ? { sha1: sha1.toLowerCase() } : {}),
         });
         state.items += 1;
         if (video) state.videos += 1;

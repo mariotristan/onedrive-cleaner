@@ -7,6 +7,9 @@ const { enableSystemCertificates } = require("./system-ca");
 const { createScanPowerGuard } = require("./scan-power");
 const { writeJson, writeScan, readScan } = require("./scan-file");
 const { loadClientId, saveClientId, clearClientId } = require("./client-id-store");
+const { loadProtection, saveProtection } = require("./protection-store");
+const { loadHistory, recordHistory, clearHistory } = require("./history-store");
+const { createPreviewStream } = require("./preview-stream");
 const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
@@ -142,6 +145,168 @@ function fixture({ confirm = async () => true, deleteItem = async () => {}, getI
   });
   return { service, events, deleted };
 }
+
+test("local protection and aggregate history are isolated by drive and validate persisted data", async (t) => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "cleaner-private-"));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const folder = { id: "folder", path: "/Private" };
+  await saveProtection(directory, "one", [folder]);
+  assert.deepEqual(await loadProtection(directory, "one"), [folder]);
+  assert.deepEqual(await loadProtection(directory, "two"), []);
+  await assert.rejects(saveProtection(directory, "one", [folder, folder]), /Invalid/);
+  const entry = { createdAt: "2025-01-01T00:00:00Z", fileCount: 2, totalBytes: "44", quotaUsed: 50 };
+  await recordHistory(directory, "one", entry);
+  assert.deepEqual(await loadHistory(directory, "one"), [entry]);
+  assert.deepEqual(await loadHistory(directory, "two"), []);
+  await assert.rejects(recordHistory(directory, "one", { ...entry, totalBytes: "-1" }), /Invalid/);
+  await clearHistory(directory, "one");
+  assert.deepEqual(await loadHistory(directory, "one"), []);
+  assert.deepEqual(await loadProtection(directory, "one"), [folder]);
+});
+
+test("protected folder ancestry is checked live and fails closed before deletion", async () => {
+  const deleted = [];
+  let protectedFolders = [{ id: "protected", path: "/Old name" }];
+  const { service } = fixture({ deleteItem: async (id) => deleted.push(id) });
+  service.protectionStore = {
+    load: async () => protectedFolders,
+    save: async (_drive, folders) => { protectedFolders = folders; },
+  };
+  await service.signIn(clientId);
+  service.scanDrive = async () => [
+    { id: "protected", path: "/Renamed", type: "Folder" },
+    { ...items[0], parentRefId: "child" },
+  ];
+  await service.scan();
+  service.client.get = async (url) => {
+    if (url.includes("/me/drive?")) return { id: "drive-one", quota: { used: 100, total: 1000 } };
+    const id = decodeURIComponent(url.match(/\/items\/([^?]+)/)[1]);
+    if (id === "one") return { id, name: "one.mp4", size: 42, file: {}, eTag: '"one"', parentReference: { id: "child" } };
+    if (id === "child") return { id, folder: {}, parentReference: { id: "protected" } };
+    throw new Error("unexpected lookup");
+  };
+  let result = await service.delete(["one"], "DELETE");
+  assert.equal(result.deleted, 0);
+  assert.match(result.report.skipped[0].reason, /protected/);
+  assert.deepEqual(deleted, []);
+  await service.setProtection("protected", false);
+  await service.setProtection("protected", true);
+  assert.equal(protectedFolders[0].path, "/Renamed");
+  service.client.get = async (url) => {
+    if (url.includes("/items/one?")) return { id: "one", name: "one.mp4", size: 42, file: {}, eTag: '"one"', parentReference: { id: "child" } };
+    throw new Error("folder lookup failed");
+  };
+  result = await service.delete(["one"], "DELETE");
+  assert.equal(result.invalidated, true);
+  assert.match(result.report.failed[0].reason, /folder lookup failed/);
+  assert.deepEqual(deleted, []);
+});
+
+test("folder protection is rechecked after confirmation, including for reopened scans", async () => {
+  let moved = false;
+  const { service, deleted } = fixture({ confirm: async () => { moved = true; return true; } });
+  service.protectionStore = { load: async () => [{ id: "protected", path: "/Private" }], save: async () => {} };
+  await service.signIn(clientId);
+  service.scanDrive = async () => [{ ...items[0], parentRefId: "child" }];
+  await service.scan();
+  const snapshot = service.snapshot();
+  await service.loadSnapshot(snapshot);
+  service.client.get = async (url) => {
+    const id = decodeURIComponent(url.match(/\/items\/([^?]+)/)[1]);
+    if (id === "one") return { id, name: "one.mp4", size: 42, file: {}, eTag: '"one"', parentReference: { id: "child" } };
+    if (id === "child") return { id, folder: {}, parentReference: { id: moved ? "protected" : "root-id" } };
+    if (id === "root-id") return { id, folder: {}, root: {} };
+    throw new Error("unexpected lookup");
+  };
+  const result = await service.delete(["one"], "DELETE");
+  assert.equal(result.deleted, 0);
+  assert.match(result.report.skipped[0].reason, /protected/);
+  assert.deepEqual(deleted, []);
+});
+
+test("scan history records successful scans and snapshot hashes round-trip", async () => {
+  const { service } = fixture();
+  const entries = [];
+  service.historyStore = {
+    record: async (_drive, entry) => entries.unshift(entry),
+    load: async () => entries,
+    clear: async () => { entries.length = 0; },
+  };
+  await service.signIn(clientId);
+  service.scanDrive = async () => [{ ...items[0], sha1: "a".repeat(40) }, items[1]];
+  await service.scan();
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].totalBytes, "141");
+  const snapshot = service.snapshot();
+  assert.equal(snapshot.files[0].sha1, "a".repeat(40));
+  await service.loadSnapshot(snapshot);
+  assert.equal(entries.length, 1);
+  assert.equal(service.snapshot().files[0].sha1, "a".repeat(40));
+  const invalid = structuredClone(snapshot);
+  invalid.files[0].sha1 = "bad";
+  await assert.rejects(service.loadSnapshot(invalid), /Invalid file/);
+  await service.clearHistory();
+  assert.equal((await service.history()).entries.length, 0);
+});
+
+test("video preview streams only validated Microsoft URLs with bounded ranges and revocation", async () => {
+  const calls = [];
+  const errors = [];
+  const stream = createPreviewStream({
+    fetchImpl: async (url, options) => {
+      calls.push({ url, options });
+      return new Response(new Uint8Array([1, 2, 3, 4]), {
+        status: 206, headers: { "content-range": "bytes 0-3/4", "content-length": "4" },
+      });
+    },
+    onError: (message) => errors.push(message),
+  });
+  assert.throws(() => stream.open({ url: "https://files.1drv.com.attacker.test/private", bytes: 4, mimeType: "video/mp4" }), /unsupported preview/);
+  assert.throws(() => stream.open({ url: "https://example.files.1drv.com/path", bytes: 4, mimeType: "text/html" }), /not supported/);
+  const url = stream.open({ url: "https://example.files.1drv.com/path?secret=hidden", bytes: 4, mimeType: "video/mp4" });
+  assert.doesNotMatch(url, /secret|1drv/);
+  const response = await stream.handle(new Request(url, { headers: { range: "bytes=0-" } }));
+  assert.equal(response.status, 206);
+  assert.deepEqual([...new Uint8Array(await response.arrayBuffer())], [1, 2, 3, 4]);
+  assert.equal(calls[0].options.redirect, "manual");
+  assert.equal(calls[0].options.headers.Range, "bytes=0-3");
+  assert.equal(calls[0].options.headers.Authorization, undefined);
+  assert.equal((await stream.handle(new Request(url, { headers: { range: "bytes=1-2,3-4" } }))).status, 416);
+  assert.equal((await stream.handle(new Request("cleaner-preview://video/other"))).status, 404);
+  stream.close();
+  assert.equal(calls[0].options.signal.aborted, true);
+  assert.equal((await stream.handle(new Request(url))).status, 404);
+  assert.deepEqual(errors, []);
+
+  const failed = createPreviewStream({ fetchImpl: async () => new Response(null, { status: 302, headers: { location: "https://attacker.test/" } }), onError: (message) => errors.push(message) });
+  const failedUrl = failed.open({ url: "https://example.files.1drv.com/path?secret=hidden", bytes: 4, mimeType: "video/mp4" });
+  assert.equal((await failed.handle(new Request(failedUrl))).status, 502);
+  assert.doesNotMatch(errors[0], /secret|attacker/);
+
+  let requested;
+  const large = createPreviewStream({ fetchImpl: async (_url, options) => {
+    requested = options.headers.Range;
+    return new Response(new Uint8Array(), { status: 206, headers: { "content-range": "bytes 0-8388607/10000000", "content-length": "8388608" } });
+  } });
+  const largeUrl = large.open({ url: "https://example.files.1drv.com/path", bytes: 10000000, mimeType: "video/webm" });
+  const bounded = await large.handle(new Request(largeUrl, { headers: { range: "bytes=0-" } }));
+  assert.equal(bounded.status, 206);
+  assert.equal(requested, "bytes=0-8388607");
+  await bounded.body.cancel();
+  large.close();
+});
+
+test("preview metadata is restricted to current scanned videos", async () => {
+  const { service } = fixture();
+  await service.signIn(clientId);
+  await service.scan();
+  await assert.rejects(service.previewFile("other"), /Select a video/);
+  service.client.get = async () => ({
+    id: "one", size: 42, file: { mimeType: "video/mp4" },
+    "@microsoft.graph.downloadUrl": "https://example.files.1drv.com/private",
+  });
+  assert.deepEqual(await service.previewFile("one"), { url: "https://example.files.1drv.com/private", bytes: 42, mimeType: "video/mp4" });
+});
 
 test("desktop scans every file type but excludes folders and shortcuts", async () => {
   const { service, events } = fixture();

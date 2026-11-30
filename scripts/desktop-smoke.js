@@ -1,5 +1,6 @@
 const { app, BrowserWindow } = require("electron");
 
+if (process.env.CLEANER_SMOKE_DATA) app.setPath("userData", process.env.CLEANER_SMOKE_DATA);
 const timeout = setTimeout(() => {
   console.error("Desktop smoke test timed out.");
   app.exit(1);

@@ -9,9 +9,10 @@
   "scripts": {
     "start": "electron .",
     "test": "node --test onedrive-sizes.test.js desktop/service.test.js desktop/renderer.test.js scripts/publish-release.test.js scripts/coverage-badge.test.js scripts/site.test.js",
-    "test:coverage": "node --test --experimental-test-coverage --test-coverage-lines=90 --test-coverage-include=**/onedrive-sizes.js --test-coverage-include=**/desktop/renderer.js --test-coverage-include=**/desktop/service.js --test-coverage-include=**/desktop/client-id-store.js --test-coverage-include=**/desktop/scan-file.js --test-coverage-include=**/desktop/scan-power.js --test-coverage-include=**/desktop/system-ca.js --test-coverage-include=**/scripts/publish-release.js --test-coverage-include=**/scripts/coverage-badge.js onedrive-sizes.test.js desktop/service.test.js desktop/renderer.test.js scripts/publish-release.test.js scripts/coverage-badge.test.js scripts/site.test.js",
+    "test:coverage": "node --test --experimental-test-coverage --test-coverage-lines=90 --test-coverage-include=**/onedrive-sizes.js --test-coverage-include=**/desktop/renderer.js --test-coverage-include=**/desktop/service.js --test-coverage-include=**/desktop/client-id-store.js --test-coverage-include=**/desktop/history-store.js --test-coverage-include=**/desktop/protection-store.js --test-coverage-include=**/desktop/preview-stream.js --test-coverage-include=**/desktop/scan-file.js --test-coverage-include=**/desktop/scan-power.js --test-coverage-include=**/desktop/system-ca.js --test-coverage-include=**/scripts/publish-release.js --test-coverage-include=**/scripts/coverage-badge.js onedrive-sizes.test.js desktop/service.test.js desktop/renderer.test.js scripts/publish-release.test.js scripts/coverage-badge.test.js scripts/site.test.js",
     "coverage:badge": "node scripts/coverage-badge.js",
     "smoke:desktop": "electron scripts/desktop-smoke.js",
+    "smoke:preview": "electron scripts/preview-smoke.js",
     "dist:win": "node scripts/prepare-icon.js && electron-builder --win nsis --x64 --publish never",
     "dist:mac": "node scripts/prepare-icon.js && electron-builder --mac dmg --x64 --arm64 --publish never",
     "dist:linux": "node scripts/prepare-icon.js && electron-builder --linux AppImage deb --x64 --publish never"

@@ -48,6 +48,12 @@ jobs:
       - name: Check desktop startup on Windows and macOS
         if: runner.os != 'Linux'
         run: npm run smoke:desktop
+      - name: Check video preview on Linux
+        if: runner.os == 'Linux'
+        run: xvfb-run -a npm run smoke:preview
+      - name: Check video preview on Windows and macOS
+        if: runner.os != 'Linux'
+        run: npm run smoke:preview
 
   installers:
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
