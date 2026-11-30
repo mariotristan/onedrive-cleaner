@@ -61,6 +61,8 @@ section { padding: 90px 0; }
 .number { color: #5366db; font-size: .8rem; font-weight: 800; }
 h3 { margin: 12px 0 8px; font-size: 1.08rem; line-height: 1.25; }
 .card p, .safety-list p { margin: 0; color: var(--muted); font-size: .96rem; }
+.roadmap-card { max-width: 780px; }
+.roadmap-card p { margin-bottom: 14px; }
 .split { display: grid; grid-template-columns: 1fr 1fr; gap: 80px; }
 .safety-list { display: grid; gap: 22px; }
 .safety-list > div { padding-left: 18px; border-left: 4px solid var(--indigo); }
@@ -92,6 +94,7 @@ footer a { color: #dce5f8; font-size: .9rem; }
 @media (prefers-color-scheme: dark) {
   :root { --ink: #ecf1fa; --muted: #b6c1d5; --paper: #0c1222; --soft: #111b31; --line: #2b3850; }
   a, h2 em, .eyebrow { color: #a7b3ff; }
+  .roadmap-card .number { color: #a7b3ff; }
   .button.secondary { color: #c4ceff; }
 }
 @media (max-width: 960px) {
