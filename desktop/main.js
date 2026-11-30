@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain, shell, nativeImage, nativeTheme, powerSaveBlocker, clipboard } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, shell, nativeImage, nativeTheme, powerSaveBlocker, clipboard, protocol } = require("electron");
 const path = require("node:path");
 const { CleanerService } = require("./service");
 const { enableSystemCertificates } = require("./system-ca");
@@ -6,12 +6,35 @@ const { createIcon } = require("./icon");
 const { createScanPowerGuard } = require("./scan-power");
 const { writeJson, writeScan, readScan } = require("./scan-file");
 const { loadClientId, saveClientId, clearClientId } = require("./client-id-store");
+const { loadProtection, saveProtection } = require("./protection-store");
+const { loadHistory, recordHistory, clearHistory } = require("./history-store");
+const { createPreviewStream } = require("./preview-stream");
 
 enableSystemCertificates();
+protocol.registerSchemesAsPrivileged([{ scheme: "cleaner-preview", privileges: { standard: true, secure: true, stream: true } }]);
 
 let window;
+const preview = createPreviewStream({
+  onError: (message) => {
+    if (window && !window.isDestroyed()) window.webContents.send("progress", { type: "preview-error", data: { message } });
+  },
+});
+let previewEpoch = 0;
+function closePreview() {
+  previewEpoch += 1;
+  preview.close();
+}
 const scanPower = createScanPowerGuard(powerSaveBlocker);
 const service = new CleanerService({
+  protectionStore: {
+    load: (driveId) => loadProtection(app.getPath("userData"), driveId),
+    save: (driveId, folders) => saveProtection(app.getPath("userData"), driveId, folders),
+  },
+  historyStore: {
+    load: (driveId) => loadHistory(app.getPath("userData"), driveId),
+    record: (driveId, entry) => recordHistory(app.getPath("userData"), driveId, entry),
+    clear: (driveId) => clearHistory(app.getPath("userData"), driveId),
+  },
   emit: (type, data) => {
     if (window && !window.isDestroyed()) window.webContents.send("progress", { type, data });
   },
@@ -31,6 +54,7 @@ const service = new CleanerService({
 });
 
 app.whenReady().then(() => {
+  protocol.handle("cleaner-preview", (request) => preview.handle(request));
   window = new BrowserWindow({
     width: 1280,
     height: 820,
@@ -52,15 +76,33 @@ app.whenReady().then(() => {
   window.loadFile(path.join(__dirname, "index.html"));
 });
 
-ipcMain.handle("signin", (_event, clientId) => service.signIn(clientId));
+ipcMain.handle("signin", (_event, clientId) => { closePreview(); return service.signIn(clientId); });
 ipcMain.handle("load-client-id", () => loadClientId(app.getPath("userData")));
 ipcMain.handle("save-client-id", (_event, clientId) => saveClientId(app.getPath("userData"), clientId));
 ipcMain.handle("clear-client-id", () => clearClientId(app.getPath("userData")));
 ipcMain.handle("cancel-signin", () => service.cancelSignIn());
-ipcMain.handle("scan", (_event, scanId) => scanPower.run(() => service.scan(scanId)));
+ipcMain.handle("scan", (_event, scanId) => { closePreview(); return scanPower.run(() => service.scan(scanId)); });
+ipcMain.handle("protection", () => service.protection());
+ipcMain.handle("set-protection", (_event, id, enabled) => service.setProtection(id, enabled));
+ipcMain.handle("history", () => service.history());
+ipcMain.handle("clear-history", async () => {
+  const result = await dialog.showMessageBox(window, {
+    type: "warning", title: "Clear scan history", message: "Remove this account's locally saved scan history?",
+    buttons: ["Cancel", "Clear history"], defaultId: 0, cancelId: 0, noLink: true,
+  });
+  return result.response === 1 ? service.clearHistory() : null;
+});
 ipcMain.handle("cancel-scan", () => service.cancelScan());
 ipcMain.handle("storage", () => service.storage());
-ipcMain.handle("delete", (_event, ids, phrase) => service.delete(ids, phrase));
+ipcMain.handle("delete", (_event, ids, phrase) => { closePreview(); return service.delete(ids, phrase); });
+ipcMain.handle("preview-open", async (_event, id) => {
+  closePreview();
+  const epoch = previewEpoch;
+  const file = await service.previewFile(id);
+  if (epoch !== previewEpoch) throw new Error("Preview was closed.");
+  return preview.open(file);
+});
+ipcMain.handle("preview-close", () => closePreview());
 ipcMain.handle("open-file", async (_event, id) => shell.openExternal(await service.fileUrl(id)));
 ipcMain.handle("save-scan", async () => {
   const snapshot = service.snapshot();
@@ -72,6 +114,7 @@ ipcMain.handle("save-scan", async () => {
 ipcMain.handle("load-scan", async () => {
   const result = await dialog.showOpenDialog(window, { title: "Open saved scan", properties: ["openFile"], filters: [{ name: "JSON", extensions: ["json"] }] });
   if (result.canceled || !result.filePaths[0]) return null;
+  closePreview();
   const data = await readScan(result.filePaths[0]);
   return service.loadSnapshot(data);
 });
@@ -88,6 +131,7 @@ ipcMain.handle("open-app-registrations", () => shell.openExternal("https://go.mi
 ipcMain.handle("copy-signin-code", () => clipboard.writeText(service.deviceCode()));
 
 app.on("before-quit", () => {
+  closePreview();
   service.cancelScan();
   scanPower.stop();
 });

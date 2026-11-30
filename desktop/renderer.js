@@ -12,6 +12,8 @@ let requestingNewCode = false;
 let deviceCodeTimer;
 let deviceCodeVersion = 0;
 let dashboardFiles = null;
+let duplicateFiles = new Set();
+let protection = { available: [], protected: [] };
 let preferenceTouched = false;
 let preferenceBusy = false;
 let preferenceCleared = false;
@@ -72,6 +74,11 @@ function updateControls() {
     segment.classList.toggle("pie-active", segment.dataset.category === $("file-kind").value);
   }
   $("save-scan").disabled = busy || !scanned;
+  $("show-duplicates").disabled = busy || !scanned || !duplicateFiles.size;
+  $("clear-history").disabled = busy || !scanned;
+  $("protect-folder").disabled = busy || !scanned || !protection.available.length;
+  $("add-protection").disabled = busy || !scanned || !$("protect-folder").value;
+  for (const button of $("protected-list").querySelectorAll("button")) button.disabled = busy || !scanned;
   $("load-scan").disabled = busy || !connected;
   $("save-report").disabled = busy;
   $("clear-selection").disabled = busy || !selected.size;
@@ -91,6 +98,7 @@ function visibleVideos() {
     (!$("extension").value || extensionOf(video) === $("extension").value) &&
     video.bytes >= minimumBytes &&
     (quick !== "old" || (video.modifiedAt && Date.parse(video.modifiedAt) < oldCutoff.getTime())) &&
+    (quick !== "duplicates" || duplicateFiles.has(video.id)) &&
     (quick !== "photos" || photoExtensions.has(extensionOf(video))) &&
     (quick !== "documents" || documentExtensions.has(extensionOf(video))) &&
     (quick !== "videos" || video.isVideo)
@@ -125,6 +133,49 @@ function installResults(files) {
   $("extension").replaceChildren(...options);
   scanned = true;
   $("scan-dashboard").open = true;
+}
+
+function showProtection(value) {
+  protection = value;
+  const protectedIds = new Set(value.protected.map((folder) => folder.id));
+  const choices = value.available.filter((folder) => !protectedIds.has(folder.id)).sort((a, b) => a.path.localeCompare(b.path));
+  $("protect-folder").replaceChildren(new Option("Select a folder", ""), ...choices.map((folder) => new Option(folder.path, folder.id)));
+  const rows = value.protected.map((folder) => {
+    const row = element("div", "protected-row");
+    row.append(element("span", "", value.available.find((entry) => entry.id === folder.id)?.path || folder.path));
+    const remove = element("button", "button subtle", "Remove");
+    remove.type = "button";
+    remove.setAttribute("aria-label", `Remove protection for ${folder.path}`);
+    remove.addEventListener("click", () => operation(async () => {
+      showProtection(await window.cleaner.setProtection(folder.id, false));
+      setStatus("Folder protection removed.");
+    }));
+    row.append(remove);
+    return row;
+  });
+  $("protected-list").replaceChildren(...rows);
+}
+
+function showHistory(value) {
+  $("history-feedback").textContent = value.error || "";
+  const entries = value.entries.map((entry, index) => {
+    const previous = value.entries[index + 1];
+    let change = "";
+    if (previous) {
+      const difference = BigInt(entry.totalBytes) - BigInt(previous.totalBytes);
+      change = difference === 0n ? " · unchanged" : ` · ${difference > 0n ? "+" : "−"}${formatSize(difference > 0n ? difference : -difference)} since previous scan`;
+    }
+    return element("p", "caption", `${new Date(entry.createdAt).toLocaleString()} · ${entry.fileCount} files · ${formatSize(BigInt(entry.totalBytes))}${change}${entry.quotaUsed === null ? "" : ` · quota used ${formatSize(entry.quotaUsed)}`}`);
+  });
+  $("scan-history").replaceChildren(...(entries.length ? entries : [element("p", "caption", "No recorded scans.")]));
+}
+
+async function refreshHistory() {
+  try { showHistory(await window.cleaner.history()); }
+  catch (error) {
+    $("scan-history").replaceChildren();
+    $("history-feedback").textContent = `Could not load scan history: ${error.message}`;
+  }
 }
 
 function showReport(report) {
@@ -226,6 +277,9 @@ function renderDashboard() {
     dashboardFiles = null;
     $("category-chart").replaceChildren();
     $("largest-chart").replaceChildren();
+    $("folder-chart").replaceChildren();
+    $("duplicate-summary").replaceChildren();
+    duplicateFiles = new Set();
     $("detailed-dashboard").open = false;
     $("storage-pie").replaceChildren();
     $("pie-legend").replaceChildren();
@@ -241,6 +295,8 @@ function renderDashboard() {
   ];
   const largest = [];
   const extensions = new Map();
+  const folders = new Map();
+  const hashes = new Map();
   for (const file of videos) {
     const extension = extensionOf(file);
     const extensionData = extensions.get(extension) || { bytes: 0n, count: 0 };
@@ -250,6 +306,18 @@ function renderDashboard() {
     const group = groups[categoryIndex[categoryOf(file, extension)]];
     group.bytes += BigInt(file.bytes);
     group.count += 1;
+    if (typeof file.sha1 === "string" && /^[0-9a-f]{40}$/i.test(file.sha1)) {
+      const key = `${file.bytes}:${file.sha1.toLowerCase()}`;
+      const matches = hashes.get(key) || [];
+      matches.push(file);
+      hashes.set(key, matches);
+    }
+    const parts = file.path.split("/").slice(1, -1);
+    let folderPath = "";
+    for (const part of parts) {
+      folderPath += `/${part}`;
+      folders.set(folderPath, (folders.get(folderPath) || 0n) + BigInt(file.bytes));
+    }
     largest.push(file);
     largest.sort((a, b) => b.bytes - a.bytes || a.path.localeCompare(b.path));
     if (largest.length > 3) largest.pop();
@@ -264,6 +332,23 @@ function renderDashboard() {
   $("largest-chart").replaceChildren(...(largest.length
     ? largest.map((file) => chartRow(file.path, formatSize(file.bytes), percentage(BigInt(file.bytes), maximum)))
     : [element("p", "caption", "No files in this scan.")]));
+  const largestFolders = [...folders.entries()].sort(([a, x], [b, y]) => x === y ? a.localeCompare(b) : x > y ? -1 : 1).slice(0, 5);
+  const largestFolderSize = largestFolders.length ? largestFolders[0][1] : 0n;
+  $("folder-chart").replaceChildren(...(largestFolders.length
+    ? largestFolders.map(([name, bytes]) => chartRow(name, formatSize(bytes), percentage(bytes, largestFolderSize)))
+    : [element("p", "caption", "No scanned files in folders.")]));
+  const duplicateGroups = [...hashes.values()].filter((group) => group.length > 1);
+  duplicateFiles = new Set(duplicateGroups.flat().map((file) => file.id));
+  const duplicateSummary = [element("p", "caption", `${duplicateGroups.length} matching group(s), ${duplicateFiles.size} files.`)];
+  for (const [index, group] of duplicateGroups.entries()) {
+    const details = element("details", "duplicate-group");
+    details.append(element("summary", "", `Group ${index + 1} · ${group.length} files · ${formatSize(group[0].bytes)} each`));
+    const list = element("ul", "");
+    for (const file of group) list.append(element("li", "", file.path));
+    details.append(list);
+    duplicateSummary.push(details);
+  }
+  $("duplicate-summary").replaceChildren(...duplicateSummary);
   renderDetailedDashboard(groups, extensions, total, percentage);
   dashboardFiles = videos;
 }
@@ -328,13 +413,50 @@ function openCell(file) {
     catch (error) { setStatus(`Could not open file: ${error.message}`, true); }
   });
   cell.append(button);
+  if (file.isVideo) {
+    const previewButton = element("button", "button subtle", "Preview");
+    previewButton.type = "button";
+    previewButton.disabled = busy;
+    previewButton.setAttribute("aria-label", `Preview ${file.path}`);
+    previewButton.addEventListener("click", (event) => {
+      event.stopPropagation();
+      operation(async () => {
+        resetPreview();
+        const url = await window.cleaner.previewOpen(file.id);
+        const player = document.createElement("video");
+        player.controls = true;
+        player.preload = "metadata";
+        player.src = url;
+        player.addEventListener("error", () => {
+          if (player.isConnected) $("preview-feedback").textContent = "This video could not be played. Its format or codec may not be supported; open it in OneDrive instead.";
+        });
+        $("preview-title").textContent = `Preview: ${file.path}`;
+        $("preview-player").replaceChildren(player);
+        $("preview-feedback").textContent = "";
+        $("preview-panel").hidden = false;
+      });
+    });
+    cell.append(previewButton);
+  }
   return cell;
 }
 
+function resetPreview() {
+  $("preview-player").replaceChildren();
+  $("preview-panel").hidden = true;
+  $("preview-feedback").textContent = "";
+}
+
+$("preview-close").addEventListener("click", async () => {
+  resetPreview();
+  try { await window.cleaner.previewClose(); }
+  catch (error) { setStatus(`Could not close preview: ${error.message}`, true); }
+});
+
 function render() {
+  renderDashboard();
   const visible = visibleVideos();
   const chosen = selectedRows();
-  renderDashboard();
   $("video-count").textContent = scanned ? String(videos.length) : "—";
   $("video-size").textContent = scanned ? formatSize(totalBytes(videos)) : "—";
   $("selected-count").textContent = `${chosen.length} files`;
@@ -421,6 +543,10 @@ function startSignIn() {
     scanned = false;
     videos = [];
     selected.clear();
+    resetPreview();
+    showProtection({ available: [], protected: [] });
+    $("scan-history").replaceChildren();
+    $("history-feedback").textContent = "";
     $("quota-label").textContent = "Connect to view quota";
     $("quota-meter").hidden = true;
     $("deletion-report").hidden = true;
@@ -589,6 +715,7 @@ $("scan-button").addEventListener("click", async () => {
     scanned = false;
     videos = [];
     selected.clear();
+    resetPreview();
     $("confirmation").value = "";
     $("deletion-report").hidden = true;
     render();
@@ -603,6 +730,8 @@ $("scan-button").addEventListener("click", async () => {
         return;
       }
       installResults(results);
+      showProtection(await window.cleaner.protection());
+      await refreshHistory();
       setStatus(`Scan complete. Found ${videos.length} files. Review the results before deleting.`);
     } catch (error) {
       if (scanCancelling && /Scan cancelled\./i.test(error.message)) {
@@ -689,13 +818,35 @@ $("quick-filter").addEventListener("change", () => {
   }
   filtersChanged();
 });
+$("show-duplicates").addEventListener("click", () => {
+  if (busy || !scanned) return;
+  $("quick-filter").value = "duplicates";
+  $("quick-filter").dispatchEvent(new Event("change"));
+});
+$("protect-folder").addEventListener("change", updateControls);
+$("add-protection").addEventListener("click", () => operation(async () => {
+  const folderId = $("protect-folder").value;
+  if (!folderId) return;
+  showProtection(await window.cleaner.setProtection(folderId, true));
+  setStatus("Folder protected. Files inside it will be skipped during deletion.");
+}));
+$("clear-history").addEventListener("click", () => operation(async () => {
+  const result = await window.cleaner.clearHistory();
+  if (result) {
+    showHistory(result);
+    setStatus("Scan history cleared.");
+  }
+}));
 $("save-scan").addEventListener("click", () => operation(async () => {
   if (await window.cleaner.saveScan()) setStatus("Scan saved. The file contains private file names and IDs.");
 }));
 $("load-scan").addEventListener("click", () => operation(async () => {
   const result = await window.cleaner.loadScan();
   if (!result) return;
+  resetPreview();
   installResults(result.files);
+  showProtection(await window.cleaner.protection());
+  await refreshHistory();
   $("deletion-report").hidden = true;
   setStatus(`Saved scan from ${new Date(result.createdAt).toLocaleString()} opened. Files are rechecked before deletion.`);
 }));
@@ -716,6 +867,7 @@ $("select-visible").addEventListener("change", () => {
 });
 $("confirmation").addEventListener("input", updateControls);
 $("delete-button").addEventListener("click", () => operation(async () => {
+  resetPreview();
   const ids = [...selected];
   const phrase = $("confirmation").value;
   $("confirmation").value = "";
@@ -750,6 +902,10 @@ $("delete-button").addEventListener("click", () => operation(async () => {
 }));
 
 window.cleaner.onProgress(({ type, data }) => {
+  if (type === "preview-error") {
+    $("preview-feedback").textContent = data.message;
+    return;
+  }
   if (type === "signin") {
     clearDeviceCode();
     if (typeof data.userCode !== "string" || !data.userCode || !Number.isFinite(data.expiresAt) || data.expiresAt <= Date.now()) {

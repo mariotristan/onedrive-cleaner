@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src cleaner-preview:; connect-src 'none'">
   <title>OneDrive File Cleaner</title>
   <link rel="stylesheet" href="style.css">
   <script src="renderer.js" defer></script>
@@ -62,7 +62,7 @@
 
       <section class="pane-section" aria-labelledby="filters-title">
         <h2 id="filters-title">Filters</h2>
-        <label class="field">Quick filter<select id="quick-filter" disabled><option value="all">All results</option><option value="largest">Largest 50 files</option><option value="old">Older than 1 year</option><option value="photos">Photos</option><option value="documents">Documents</option><option value="videos">Videos</option></select></label>
+        <label class="field">Quick filter<select id="quick-filter" disabled><option value="all">All results</option><option value="largest">Largest 50 files</option><option value="duplicates">Possible duplicates</option><option value="old">Older than 1 year</option><option value="photos">Photos</option><option value="documents">Documents</option><option value="videos">Videos</option></select></label>
         <label class="field">Show<select id="file-kind" disabled><option value="videos">Videos</option><option value="photos">Photos</option><option value="documents">Documents</option><option value="other">Other</option><option value="all">All files</option></select></label>
         <label class="field">Extension<select id="extension" disabled><option value="">All extensions</option></select></label>
         <label class="field">Minimum size (MiB)<input id="min-size" type="number" min="0" step="any" value="0" aria-describedby="min-size-feedback" disabled></label>
@@ -83,6 +83,15 @@
           <div><dt>Total size</dt><dd id="video-size">—</dd></div>
         </dl>
         <p class="caption">Saved scans contain private file names and IDs, not credentials. The matching account is required to reopen them.</p>
+      </section>
+
+      <section class="pane-section" aria-labelledby="protection-title">
+        <h2 id="protection-title">Protected folders</h2>
+        <p class="caption">Files in protected folders and their subfolders are skipped during deletion. Protection is stored on this device for this account.</p>
+        <label class="field">Folder from latest scan<select id="protect-folder" disabled><option value="">Select a folder</option></select></label>
+        <button id="add-protection" class="button" type="button" disabled>Protect folder</button>
+        <div id="protected-list"></div>
+        <p class="caption">Scan again to choose folders after opening a saved scan. Avoid moving folders while deleting.</p>
       </section>
 
       <p class="pane-note"><strong>You stay in control.</strong> Nothing is deleted until you type DELETE and confirm a final dialog. Folders, packages and shortcuts are never listed.</p>
@@ -112,6 +121,12 @@
       </div>
 
       <div class="table-wrap">
+        <section id="preview-panel" class="preview-panel" aria-labelledby="preview-title" hidden>
+          <div class="preview-heading"><h3 id="preview-title">Video preview</h3><button id="preview-close" class="button" type="button">Close preview</button></div>
+          <p class="caption">Streaming uses network data. Some formats or codecs may not play; open the file in OneDrive instead.</p>
+          <p id="preview-feedback" class="caption" role="status"></p>
+          <div id="preview-player"></div>
+        </section>
         <section id="scan-live" class="scan-live" aria-labelledby="scan-live-title" hidden>
           <div class="scan-live-heading">
             <span class="scan-orbit" aria-hidden="true"><span></span></span>
@@ -141,6 +156,24 @@
               <h3 id="largest-title">Largest files</h3>
               <p class="caption">Up to three files, sorted by size.</p>
               <div id="largest-chart"></div>
+            </section>
+            <section aria-labelledby="folders-title">
+              <h3 id="folders-title">Largest folders</h3>
+              <p class="caption">Includes scanned descendants. Nested folders overlap; do not add their totals.</p>
+              <div id="folder-chart"></div>
+            </section>
+            <section aria-labelledby="duplicates-title">
+              <h3 id="duplicates-title">Possible duplicates</h3>
+              <p class="caption">Same size and SHA-1 supplied by OneDrive; matches are not byte-verified. Files without a hash are omitted. Review before deleting.</p>
+              <div id="duplicate-summary"></div>
+              <button id="show-duplicates" class="button" type="button">Review possible duplicates</button>
+            </section>
+            <section aria-labelledby="history-title">
+              <h3 id="history-title">Scan history</h3>
+              <p class="caption">Up to 50 scans stored locally for this account, with totals only; no file names or credentials.</p>
+              <div id="scan-history"></div>
+              <p id="history-feedback" class="caption" role="status"></p>
+              <button id="clear-history" class="button" type="button" disabled>Clear scan history</button>
             </section>
           </div>
           <details id="detailed-dashboard" class="detailed-dashboard">

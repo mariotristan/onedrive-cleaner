@@ -7,6 +7,12 @@ function validETag(tag) {
   return typeof tag === "string" && /^"[^"\r\n]+"$/.test(tag);
 }
 
+function matchesScannedFile(row, current) {
+  return current.id === row.id && current.file && !current.folder && !current.package && !current.remoteItem && !current.deleted &&
+    current.eTag === row.eTag && current.parentReference?.id === row.parentRefId &&
+    current.size === row.bytes && current.name === row.path.split("/").pop();
+}
+
 function validateSnapshot(snapshot) {
   if (!snapshot || snapshot.version !== 1 || typeof snapshot.driveId !== "string" || !snapshot.driveId ||
       typeof snapshot.createdAt !== "string" || !Number.isFinite(Date.parse(snapshot.createdAt)) || !Array.isArray(snapshot.files)) {
@@ -17,13 +23,14 @@ function validateSnapshot(snapshot) {
     if (!file || typeof file.id !== "string" || !file.id || ids.has(file.id) ||
         typeof file.path !== "string" || !file.path.startsWith("/") || file.path.endsWith("/") ||
         !Number.isSafeInteger(file.bytes) || file.bytes < 0 || typeof file.isVideo !== "boolean" ||
+        !(file.sha1 === undefined || (typeof file.sha1 === "string" && /^[0-9a-f]{40}$/i.test(file.sha1))) ||
         !(file.eTag === null || validETag(file.eTag)) ||
         !(file.parentRefId === null || (typeof file.parentRefId === "string" && file.parentRefId.length > 0)) ||
         !(file.modifiedAt === null || (typeof file.modifiedAt === "string" && Number.isFinite(Date.parse(file.modifiedAt))))) {
       throw new Error("Invalid file in saved scan.");
     }
     ids.add(file.id);
-    return { id: file.id, path: file.path, bytes: file.bytes, type: "File", isVideo: file.isVideo, eTag: file.eTag, modifiedAt: file.modifiedAt, parentRefId: file.parentRefId };
+    return { id: file.id, path: file.path, bytes: file.bytes, type: "File", isVideo: file.isVideo, eTag: file.eTag, modifiedAt: file.modifiedAt, parentRefId: file.parentRefId, ...(file.sha1 ? { sha1: file.sha1.toLowerCase() } : {}) };
   });
   return { version: 1, driveId: snapshot.driveId, createdAt: snapshot.createdAt, files };
 }
@@ -60,11 +67,16 @@ function validateVerificationUri(uri) {
 }
 
 class CleanerService {
-  constructor({ emit, confirm, createClient = (id, onSignIn) => new GraphClient(id, true, onSignIn), scanDrive = scan }) {
+  constructor({ emit, confirm, protectionStore = null, historyStore = null, createClient = (id, onSignIn) => new GraphClient(id, true, onSignIn), scanDrive = scan }) {
     this.emit = emit;
     this.confirm = confirm;
     this.createClient = createClient;
     this.scanDrive = scanDrive;
+    this.protectionStore = protectionStore;
+    this.historyStore = historyStore;
+    this.historyError = null;
+    this.protectedFolders = [];
+    this.scanFolders = [];
     this.client = null;
     this.videos = new Map();
     this.busy = false;
@@ -94,6 +106,9 @@ class CleanerService {
       this.driveId = null;
       this.scanCreatedAt = null;
       this.lastReport = null;
+      this.protectedFolders = [];
+      this.scanFolders = [];
+      this.historyError = null;
       if (!validClientId(clientId)) {
         throw new Error("Enter a valid application (client) ID.");
       }
@@ -178,6 +193,8 @@ class CleanerService {
       this.driveId = null;
       this.scanCreatedAt = null;
       this.lastReport = null;
+      this.protectedFolders = [];
+      this.scanFolders = [];
       const controller = new AbortController();
       this.scanController = controller;
       try {
@@ -190,12 +207,37 @@ class CleanerService {
         }, controller.signal);
         controller.signal.throwIfAborted();
         const videos = rows.filter((row) => row.type === "File");
+        const protectedFolders = this.protectionStore ? await this.protectionStore.load(storage.driveId) : [];
+        controller.signal.throwIfAborted();
         this.videos = new Map(videos.map((row) => [row.id, row]));
+        this.scanFolders = rows.filter((row) => row.type === "Folder" || row.type === "Package").map(({ id, path }) => ({ id, path }));
+        this.protectedFolders = protectedFolders;
+        this.historyError = null;
         this.driveId = storage.driveId;
         this.scanCreatedAt = new Date().toISOString();
+        this.historyError = null;
+        if (this.historyStore) {
+          try {
+            await this.historyStore.record(storage.driveId, {
+              createdAt: this.scanCreatedAt, fileCount: videos.length,
+              totalBytes: videos.reduce((sum, file) => sum + BigInt(file.bytes), 0n).toString(),
+              quotaUsed: storage.quota?.used ?? null,
+            });
+          } catch (error) {
+            this.historyError = `Could not save scan history: ${error.message}`;
+          }
+        }
+        controller.signal.throwIfAborted();
         return videos;
       } catch (error) {
-        if (controller.signal.aborted) throw new Error("Scan cancelled.");
+        if (controller.signal.aborted) {
+          this.videos.clear();
+          this.driveId = null;
+          this.scanCreatedAt = null;
+          this.protectedFolders = [];
+          this.scanFolders = [];
+          throw new Error("Scan cancelled.");
+        }
         throw error;
       } finally {
         this.scanController = null;
@@ -211,8 +253,9 @@ class CleanerService {
     if (!this.client || !this.driveId || !this.scanCreatedAt || this.busy) throw new Error("Complete a scan before saving it.");
     return validateSnapshot({
       version: 1, driveId: this.driveId, createdAt: this.scanCreatedAt,
-      files: [...this.videos.values()].map(({ id, path, bytes, isVideo, eTag, modifiedAt, parentRefId }) => ({
+      files: [...this.videos.values()].map(({ id, path, bytes, isVideo, eTag, modifiedAt, parentRefId, sha1 }) => ({
         id, path, bytes, isVideo, eTag: validETag(eTag) ? eTag : null, modifiedAt: modifiedAt || null, parentRefId: parentRefId || null,
+        ...(sha1 ? { sha1 } : {}),
       })),
     });
   }
@@ -223,7 +266,10 @@ class CleanerService {
       const snapshot = validateSnapshot(data);
       const storage = await this.getStorage();
       if (snapshot.driveId !== storage.driveId) throw new Error("This saved scan belongs to a different OneDrive account.");
+      const protectedFolders = this.protectionStore ? await this.protectionStore.load(storage.driveId) : [];
       this.videos = new Map(snapshot.files.map((file) => [file.id, file]));
+      this.scanFolders = [];
+      this.protectedFolders = protectedFolders;
       this.driveId = storage.driveId;
       this.scanCreatedAt = snapshot.createdAt;
       this.lastReport = null;
@@ -241,6 +287,79 @@ class CleanerService {
     });
   }
 
+  async previewFile(id) {
+    return this.run(async () => {
+      const row = this.videos.get(id);
+      if (!this.client || !row || !row.isVideo) throw new Error("Select a video from the current scan.");
+      const item = await this.client.get(`${graph}/me/drive/items/${encodeURIComponent(id)}?$select=id,size,file,folder,package,remoteItem,deleted,@microsoft.graph.downloadUrl`);
+      if (item.id !== id || !item.file || item.folder || item.package || item.remoteItem || item.deleted) {
+        throw new Error("The video is no longer available for preview.");
+      }
+      const extension = row.path.split(".").pop().toLowerCase();
+      const fallback = { mp4: "video/mp4", m4v: "video/mp4", mov: "video/mp4", webm: "video/webm", ogv: "video/ogg" };
+      const mimeType = /^video\/[a-z0-9.+-]+$/i.test(item.file.mimeType || "") ? item.file.mimeType : fallback[extension];
+      return { url: item["@microsoft.graph.downloadUrl"], bytes: item.size, mimeType };
+    });
+  }
+
+  protection() {
+    if (!this.client || !this.driveId || this.busy) throw new Error("Complete a scan before managing protected folders.");
+    return { available: this.scanFolders, protected: this.protectedFolders };
+  }
+
+  async history() {
+    if (!this.client || !this.driveId || this.busy || !this.historyStore) throw new Error("Complete a scan before viewing history.");
+    return { entries: await this.historyStore.load(this.driveId), error: this.historyError };
+  }
+
+  async clearHistory() {
+    return this.run(async () => {
+      if (!this.client || !this.driveId || !this.historyStore) throw new Error("Complete a scan before clearing history.");
+      await this.historyStore.clear(this.driveId);
+      this.historyError = null;
+      return { entries: [], error: null };
+    });
+  }
+
+  async setProtection(id, enabled) {
+    return this.run(async () => {
+      if (!this.client || !this.driveId || !this.protectionStore) throw new Error("Complete a scan before managing protected folders.");
+      if (typeof id !== "string" || typeof enabled !== "boolean") throw new Error("Invalid protected folder.");
+      this.protectedFolders = await this.protectionStore.load(this.driveId);
+      let next;
+      if (enabled) {
+        const folder = this.scanFolders.find((entry) => entry.id === id);
+        if (!folder) throw new Error("Select a folder from the current scan.");
+        next = [...this.protectedFolders.filter((entry) => entry.id !== id), folder];
+      } else {
+        if (!this.protectedFolders.some((entry) => entry.id === id)) throw new Error("Folder is not protected.");
+        next = this.protectedFolders.filter((entry) => entry.id !== id);
+      }
+      await this.protectionStore.save(this.driveId, next);
+      this.protectedFolders = next;
+      return { available: this.scanFolders, protected: next };
+    });
+  }
+
+  async isProtected(parentId) {
+    if (!this.protectedFolders.length) return false;
+    const protectedIds = new Set(this.protectedFolders.map((folder) => folder.id));
+    const visited = new Set();
+    let id = parentId;
+    while (id && visited.size < 1000) {
+      if (protectedIds.has(id)) return true;
+      if (visited.has(id)) throw new Error("Could not verify folder ancestry; scan again.");
+      visited.add(id);
+      const folder = await this.client.get(`${graph}/me/drive/items/${encodeURIComponent(id)}?$select=id,folder,package,root,parentReference,remoteItem,deleted`);
+      if (folder.id !== id || (!folder.folder && !folder.package && !folder.root) || folder.remoteItem || folder.deleted) {
+        throw new Error("Could not verify folder ancestry; scan again.");
+      }
+      if (folder.root) return false;
+      id = folder.parentReference?.id;
+    }
+    throw new Error("Could not verify folder ancestry; scan again.");
+  }
+
   async delete(ids, phrase) {
     return this.run(async () => {
       if (!this.client) throw new Error("Sign in before deleting.");
@@ -248,6 +367,7 @@ class CleanerService {
       if (!Array.isArray(ids) || !ids.length || ids.some((id) => typeof id !== "string" || !this.videos.has(id)) || new Set(ids).size !== ids.length) {
         throw new Error("Select valid files from the latest scan.");
       }
+      if (this.protectionStore) this.protectedFolders = await this.protectionStore.load(this.driveId);
       const selected = ids.map((id) => this.videos.get(id));
       const report = { createdAt: new Date().toISOString(), deleted: [], failed: [], skipped: [] };
       this.lastReport = report;
@@ -261,10 +381,10 @@ class CleanerService {
         }
         try {
           const current = await this.client.get(`${graph}/me/drive/items/${encodeURIComponent(row.id)}?$select=id,name,size,file,folder,package,remoteItem,deleted,eTag,parentReference`);
-          if (current.id !== row.id || !current.file || current.folder || current.package || current.remoteItem || current.deleted ||
-              current.eTag !== row.eTag || current.parentReference?.id !== row.parentRefId ||
-              current.size !== row.bytes || current.name !== row.path.split("/").pop()) {
+          if (!matchesScannedFile(row, current)) {
             report.skipped.push({ path: row.path, reason: "File changed since the scan; rescan to review it." });
+          } else if (await this.isProtected(current.parentReference.id)) {
+            report.skipped.push({ path: row.path, reason: "File is inside a protected folder." });
           } else {
             eligible.push(row);
           }
@@ -288,10 +408,22 @@ class CleanerService {
         return { cancelled: true, deleted: 0, report };
       }
       let deleted = 0;
+      if (this.protectionStore) this.protectedFolders = await this.protectionStore.load(this.driveId);
       for (let index = 0; index < eligible.length; index += 1) {
         const row = eligible[index];
         this.emit("deletion", { phase: "deleting", completed: deleted, total: eligible.length, path: row.path });
         try {
+          if (this.protectedFolders.length) {
+            const current = await this.client.get(`${graph}/me/drive/items/${encodeURIComponent(row.id)}?$select=id,name,size,file,folder,package,remoteItem,deleted,eTag,parentReference`);
+            if (!matchesScannedFile(row, current)) {
+              report.skipped.push({ path: row.path, reason: "File changed since the scan; rescan to review it." });
+              continue;
+            }
+            if (await this.isProtected(current.parentReference.id)) {
+              report.skipped.push({ path: row.path, reason: "File is inside a protected folder." });
+              continue;
+            }
+          }
           await this.client.delete(row.id, row.eTag);
         } catch (error) {
           report.failed.push({ path: row.path, reason: `Deletion failed; its state may be uncertain: ${error.message}` });
