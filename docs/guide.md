@@ -58,7 +58,7 @@ If sign-in fails with **AADSTS70002** and says the client must be marked as mobi
 
 ## Desktop app
 
-After a successful **Desktop installers** workflow run triggered by a push or merge to `main` or `master`, GitHub Actions creates a `build-<commit SHA>` tag and a release containing packages for all three platforms. These are build identifiers, not application version numbers. Platform-specific Actions artifacts are retained for 30 days; manual runs produce artifacts but no release. Download the appropriate package from **Releases** or extract its artifact from a successful run under **Actions**.
+On a push or merge to `main` or `master`, the **Unit coverage 90% and desktop checks** workflow first runs all Windows, macOS and Linux checks on that commit. Only if every check succeeds does it build installers and create a `build-<commit SHA>` tag and release containing packages for all three platforms. These are build identifiers, not application version numbers. Manual runs also require all checks to pass before building artifacts, but do not publish a release. Platform-specific Actions artifacts are retained for 30 days. Download the appropriate package from **Releases** or extract its artifact from a successful run under **Actions**.
 
 The Windows x64 `.exe` installs for the current user. For macOS, choose the `.dmg` for Apple Silicon (`arm64`) or Intel (`x64`), open it, and drag the app to Applications. Linux x64 users can install the `.deb` on Debian/Ubuntu or mark the `.AppImage` executable and run it; AppImage may require FUSE. These builds are **unsigned**, and macOS builds are not notarized. Windows SmartScreen and macOS Gatekeeper may block or warn about them; only run packages from a source you trust.
 

@@ -1,7 +1,6 @@
 # OneDrive File Cleaner
 
-[![Desktop installers](https://github.com/mariotristan/onedrive-cleaner/actions/workflows/windows-installer.yml/badge.svg?branch=main&event=push)](https://github.com/mariotristan/onedrive-cleaner/actions/workflows/windows-installer.yml)
-[![Unit coverage and desktop checks](https://github.com/mariotristan/onedrive-cleaner/actions/workflows/desktop-platforms.yml/badge.svg?branch=main&event=push)](https://github.com/mariotristan/onedrive-cleaner/actions/workflows/desktop-platforms.yml)
+[![CI and installers](https://github.com/mariotristan/onedrive-cleaner/actions/workflows/desktop-platforms.yml/badge.svg?branch=main&event=push)](https://github.com/mariotristan/onedrive-cleaner/actions/workflows/desktop-platforms.yml)
 [![Line coverage](docs/coverage.svg)](docs/guide.md#tests-and-coverage)
 
 Find large videos and other files in your **personal OneDrive**, review them, and choose what to delete. Available for Windows, macOS and Linux, with a CLI for scripted scans.
