@@ -23,3 +23,24 @@ test("product page has valid local navigation and bundled assets", () => {
     dom.window.close();
   }
 });
+
+test("guide page uses the shared layout and links to real Markdown sections", () => {
+  const directory = path.join(__dirname, "..", "docs");
+  const markdown = fs.readFileSync(path.join(directory, "guide.md"), "utf8");
+  const homepage = new JSDOM(fs.readFileSync(path.join(directory, "index.html"), "utf8"));
+  const layout = new JSDOM(fs.readFileSync(path.join(directory, "_layouts", "guide.html"), "utf8"));
+  try {
+    assert.match(markdown, /^---\s+layout: guide\s+title: Complete guide\s+---/);
+    assert.equal(fs.existsSync(path.join(directory, ".nojekyll")), false);
+    assert.ok(homepage.window.document.querySelectorAll('a[href="guide.html"]').length >= 2);
+    assert.match(layout.window.document.querySelector("article").textContent, /\{\{\s*content\s*\}\}/);
+    const headings = [...markdown.matchAll(/^## (.+)$/gm)].map((match) => match[1].toLowerCase().replace(/[^a-z0-9 -]/g, "").replace(/ /g, "-"));
+    for (const link of layout.window.document.querySelectorAll('.guide-toc a[href^="#"]')) {
+      assert.ok(headings.includes(link.getAttribute("href").slice(1)), link.outerHTML);
+    }
+    assert.ok(fs.existsSync(path.join(directory, layout.window.document.querySelector('link[rel="stylesheet"]').getAttribute("href"))));
+  } finally {
+    homepage.window.close();
+    layout.window.close();
+  }
+});

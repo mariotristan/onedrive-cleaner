@@ -1,3 +1,8 @@
+---
+layout: guide
+title: Complete guide
+---
+
 # OneDrive File Cleaner guide
 
 A desktop app for Windows, macOS and Linux, and a Node.js CLI for personal OneDrive accounts. Find files across your drive and review them before deleting. Scans are read-only; deletion always requires selection and explicit confirmation.
@@ -10,7 +15,7 @@ The percentage badge is generated from the aggregate line coverage report. After
 
 ## Product page
 
-The static product page is `docs/index.html`; open it locally to preview it. To publish it with GitHub Pages, in repository **Settings > Pages**, choose **Deploy from a branch**, then select `main` and `/docs`. GitHub Pages sites are public; review their contents before enabling publication.
+The product page is `docs/index.html`. The guide is rendered from this Markdown file by GitHub Pages. In repository **Settings > Pages**, choose **Deploy from a branch**, then select `main` and `/docs`. GitHub Pages sites are public; review their contents before enabling publication.
 
 ## Desktop screenshots
 

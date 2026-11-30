@@ -8,6 +8,6 @@ Find large videos and other files in your **personal OneDrive**, review them, an
 
 ![OneDrive File Cleaner showing example files in dark mode](docs/screenshots/file-review.png)
 
-**[Product page source](docs/index.html)** · **[Download installers](https://github.com/mariotristan/onedrive-cleaner/releases)** · **[Read the setup and usage guide](docs/guide.md)**
+**[Product page](https://mariotristan.github.io/onedrive-cleaner/)** · **[Download installers](https://github.com/mariotristan/onedrive-cleaner/releases)** · **[Complete guide](https://mariotristan.github.io/onedrive-cleaner/guide.html)** ([Markdown source](docs/guide.md))
 
 Scans are read-only. Deletion requires explicit confirmation and moves eligible files to the OneDrive recycle bin; recovery and quota changes depend on OneDrive settings. Work and school accounts are not currently supported.

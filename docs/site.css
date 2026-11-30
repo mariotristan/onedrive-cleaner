@@ -70,6 +70,20 @@ footer { padding: 44px 0; border-top: 5px solid var(--cyan); border-radius: 28px
 footer p { margin: 6px 0 0; color: #abb9d1; font-size: .85rem; }
 footer nav { gap: 18px; }
 footer a { color: #dce5f8; font-size: .9rem; }
+.guide-heading { padding: 48px 0 64px; }
+.guide-title { margin: 0 0 20px; font-size: clamp(2.6rem, 5vw, 4rem); line-height: 1.05; font-weight: 800; letter-spacing: -.035em; }
+.guide-title em { color: var(--cyan); font-family: Georgia, serif; font-weight: 400; }
+.guide-content { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 48px; align-items: start; padding-top: 60px; padding-bottom: 80px; }
+.guide-toc { position: sticky; top: 24px; display: flex; flex-direction: column; gap: 9px; padding: 20px; border: 1px solid var(--line); border-radius: 16px; }
+.guide-toc a { font-size: .9rem; }
+.guide-content article { min-width: 0; max-width: 780px; }
+.guide-content h1 { font-size: clamp(2rem, 4vw, 3rem); }
+.guide-content h2 { margin-top: 48px; font-size: clamp(1.6rem, 3vw, 2.2rem); }
+.guide-content li { margin-bottom: 12px; }
+.guide-content p, .guide-content li { overflow-wrap: anywhere; }
+.guide-content img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 16px; }
+.guide-content pre { padding: 18px 22px; overflow-x: auto; border-left: 4px solid var(--cyan); border-radius: 12px; background: #0b1020; color: #e8edf8; }
+.guide-content pre code { padding: 0; background: none; color: inherit; }
 @media (prefers-color-scheme: dark) {
   :root { --ink: #ecf1fa; --muted: #b6c1d5; --paper: #0c1222; --soft: #111b31; --line: #2b3850; }
   a, h2 em, .eyebrow { color: #a7b3ff; }
@@ -81,6 +95,8 @@ footer a { color: #dce5f8; font-size: .9rem; }
   .hero-content { padding-top: 48px; }
   .cards { grid-template-columns: 1fr; }
   .split { grid-template-columns: 1fr; gap: 24px; }
+  .guide-content { grid-template-columns: 1fr; gap: 28px; }
+  .guide-toc { position: static; }
   section { padding: 58px 0; }
 }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
