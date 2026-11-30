@@ -205,6 +205,157 @@ test("dashboard summarizes all scanned files, ignores filters, and tracks deleti
   }
 });
 
+test("storage chart and legend filter by the dashboard categories without changing selections", async () => {
+  const { dom, document } = setup();
+  await settle();
+  const element = (id) => document.getElementById(id);
+  const paths = () => [...document.querySelectorAll("#video-list td.path")].map((cell) => cell.title);
+  const legend = (category) => document.querySelector(`#pie-legend button[data-category="${category}"]`);
+  const segment = (category) => document.querySelector(`#storage-pie circle[data-category="${category}"]`);
+  try {
+    dom.window.cleaner.scan = async () => [
+      { id: "v", path: "/video.jpg", bytes: 400, isVideo: true },
+      { id: "p", path: "/photo.JPG", bytes: 300, isVideo: false },
+      { id: "d", path: "/notes.pdf", bytes: 200, isVideo: false },
+      { id: "o", path: "/archive.zip", bytes: 100, isVideo: false },
+    ];
+    element("signin-form").dispatchEvent(new dom.window.Event("submit", { cancelable: true }));
+    await settle();
+    element("scan-button").click();
+    await settle();
+    element("select-visible").click();
+    element("confirmation").value = "DELETE";
+    element("filter").value = "no match";
+    element("min-size").value = "1";
+    element("quick-filter").value = "old";
+    segment("photos").dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+    assert.equal(element("file-kind").value, "photos");
+    assert.equal(element("quick-filter").value, "all");
+    assert.equal(element("filter").value, "");
+    assert.equal(element("min-size").value, "0");
+    assert.deepEqual(paths(), ["/photo.JPG"]);
+    assert.equal(legend("photos").getAttribute("aria-pressed"), "true");
+    assert.equal(segment("photos").classList.contains("pie-active"), true);
+    assert.equal(element("selected-count").textContent, "1 files");
+    assert.match(element("hidden-selection").textContent, /1 selected file/);
+    assert.equal(element("confirmation").value, "");
+    assert.match(element("pie-legend").textContent, /Videos: 400 B/);
+
+    legend("other").click();
+    assert.deepEqual(paths(), ["/archive.zip"]);
+    assert.equal(legend("photos").getAttribute("aria-pressed"), "false");
+    legend("documents").click();
+    assert.deepEqual(paths(), ["/notes.pdf"]);
+    legend("videos").click();
+    assert.deepEqual(paths(), ["/video.jpg"]);
+    legend("videos").click();
+    assert.equal(element("file-kind").value, "all");
+    assert.equal(paths().length, 4);
+    element("file-kind").value = "photos";
+    element("file-kind").dispatchEvent(new dom.window.Event("change"));
+    assert.deepEqual(paths(), ["/photo.JPG"]);
+    element("file-kind").value = "documents";
+    element("file-kind").dispatchEvent(new dom.window.Event("change"));
+    assert.deepEqual(paths(), ["/notes.pdf"]);
+    element("file-kind").value = "other";
+    element("file-kind").dispatchEvent(new dom.window.Event("change"));
+    assert.deepEqual(paths(), ["/archive.zip"]);
+    element("quick-filter").value = "documents";
+    element("quick-filter").dispatchEvent(new dom.window.Event("change"));
+    assert.equal(element("file-kind").value, "all");
+    assert.deepEqual(paths(), ["/notes.pdf"]);
+  } finally { dom.window.close(); }
+});
+
+test("minimum-size slider and precise MiB input filter files and preserve deletion safety", async () => {
+  const { dom, document, emitProgress } = setup();
+  await settle();
+  const element = (id) => document.getElementById(id);
+  const paths = () => [...document.querySelectorAll("#video-list td.path")].map((cell) => cell.title);
+  try {
+    dom.window.cleaner.scan = async () => [
+      { id: "small", path: "/small.mp4", bytes: 512000, isVideo: true },
+      { id: "medium", path: "/medium.mp4", bytes: 1048576, isVideo: true },
+      { id: "large", path: "/large.mp4", bytes: 3145728, isVideo: true },
+    ];
+    element("signin-form").dispatchEvent(new dom.window.Event("submit", { cancelable: true }));
+    await settle();
+    element("scan-button").click();
+    await settle();
+    const slider = element("min-size-slider");
+    const input = element("min-size");
+    assert.equal(slider.max, "3145728");
+    assert.equal(element("min-size-range").textContent, "0 B – 3.00 MiB");
+    document.querySelector('#video-list input[aria-label="Select /small.mp4"]').click();
+    element("confirmation").value = "DELETE";
+    input.value = "0.5";
+    input.dispatchEvent(new dom.window.Event("input"));
+    assert.deepEqual(paths(), ["/large.mp4", "/medium.mp4"]);
+    assert.equal(slider.value, "524288");
+    assert.match(element("hidden-selection").textContent, /1 selected file/);
+    assert.equal(element("confirmation").value, "");
+
+    slider.value = "2097152";
+    slider.dispatchEvent(new dom.window.Event("input"));
+    assert.equal(input.value, "2");
+    assert.equal(slider.getAttribute("aria-valuetext"), "2.00 MiB");
+    assert.deepEqual(paths(), ["/large.mp4"]);
+    input.value = "4";
+    input.dispatchEvent(new dom.window.Event("input"));
+    assert.deepEqual(paths(), []);
+    assert.equal(slider.value, slider.max);
+
+    input.value = "";
+    input.dispatchEvent(new dom.window.Event("input"));
+    assert.equal(input.getAttribute("aria-invalid"), "true");
+    assert.match(element("min-size-feedback").textContent, /valid, non-negative/);
+    element("confirmation").value = "DELETE";
+    element("confirmation").dispatchEvent(new dom.window.Event("input"));
+    assert.equal(element("delete-button").disabled, true);
+    slider.value = "1048576";
+    slider.dispatchEvent(new dom.window.Event("input"));
+    assert.equal(input.value, "1");
+    assert.equal(input.hasAttribute("aria-invalid"), false);
+    assert.deepEqual(paths(), ["/large.mp4", "/medium.mp4"]);
+    assert.equal(element("confirmation").value, "");
+    slider.value = "0";
+    slider.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+    assert.equal(slider.value, "31458");
+    assert.equal(Number(input.value) * 1048576, 31458);
+    emitProgress({ type: "deletion", data: { phase: "deleted", completed: 1, total: 1, id: "large", path: "/large.mp4" } });
+    assert.equal(slider.max, "1048576");
+    assert.equal(element("min-size-range").textContent, "0 B – 1.00 MiB");
+  } finally { dom.window.close(); }
+});
+
+test("zero-byte categories remain filterable and chart controls are inactive during operations", async () => {
+  const { dom, document } = setup();
+  await settle();
+  const element = (id) => document.getElementById(id);
+  let finishSave;
+  try {
+    dom.window.cleaner.scan = async () => [
+      { id: "zero", path: "/empty.txt", bytes: 0, isVideo: false },
+      { id: "photo", path: "/photo.jpg", bytes: 10, isVideo: false },
+    ];
+    dom.window.cleaner.saveScan = () => new Promise((resolve) => { finishSave = resolve; });
+    element("signin-form").dispatchEvent(new dom.window.Event("submit", { cancelable: true }));
+    await settle();
+    element("scan-button").click();
+    await settle();
+    assert.equal(document.querySelector('#storage-pie circle[data-category="documents"]'), null);
+    document.querySelector('#pie-legend button[data-category="documents"]').click();
+    assert.deepEqual([...document.querySelectorAll("#video-list td.path")].map((cell) => cell.title), ["/empty.txt"]);
+    element("save-scan").click();
+    assert.equal(document.querySelector('#pie-legend button[data-category="photos"]').disabled, true);
+    document.querySelector('#storage-pie circle[data-category="photos"]').dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+    assert.equal(element("file-kind").value, "documents");
+    finishSave(false);
+    await settle();
+    assert.equal(document.querySelector('#pie-legend button[data-category="photos"]').disabled, false);
+  } finally { dom.window.close(); }
+});
+
 test("dashboard handles saved, empty and zero-byte scans and clears when a scan is cancelled", async () => {
   const { dom, document } = setup();
   await settle();
@@ -220,6 +371,7 @@ test("dashboard handles saved, empty and zero-byte scans and clears when a scan 
     await settle();
     assert.equal(element("scan-dashboard").hidden, false);
     assert.match(element("category-chart").textContent, /Documents0 B · 1 file · 0%/);
+    assert.equal(element("min-size-slider").disabled, true);
     assert.equal(document.querySelector("#largest-chart .chart-fill").style.width, "0%");
     assert.equal(element("pie-empty").hidden, false);
     assert.equal(document.querySelectorAll("#storage-pie circle").length, 1);
@@ -500,7 +652,7 @@ test("file filters and ordering preserve hidden selections and reset confirmatio
     assert.equal(element("selected-count").textContent, "2 files");
     assert.match(element("selected-list").textContent, /clip\.MP4/);
     element("extension").value = "";
-    element("min-size").value = "1048576";
+    element("min-size").value = "1";
     element("min-size").dispatchEvent(new dom.window.Event("change"));
     assert.deepEqual(paths(), ["/photo.JPG"]);
     const nameCell = () => document.querySelector("#video-list td.path");
