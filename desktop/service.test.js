@@ -6,9 +6,35 @@ const tls = require("node:tls");
 const { enableSystemCertificates } = require("./system-ca");
 const { createScanPowerGuard } = require("./scan-power");
 const { writeJson, writeScan, readScan } = require("./scan-file");
+const { loadClientId, saveClientId, clearClientId } = require("./client-id-store");
 const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
+
+test("remembered app ID is validated, restored, updated and removed", async (t) => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "cleaner-id-"));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const id = "01234567-89ab-cdef-0123-456789abcdef";
+  const nextId = "ABCDEF01-2345-6789-ABCD-EF0123456789";
+  assert.equal(await loadClientId(directory), null);
+  await saveClientId(directory, id);
+  assert.equal(await fs.readFile(path.join(directory, "client-id.txt"), "utf8"), id);
+  assert.equal(await loadClientId(directory), id);
+  await saveClientId(directory, nextId);
+  assert.equal(await loadClientId(directory), nextId);
+  await assert.rejects(saveClientId(directory, "not-an-id"), /valid application/);
+  assert.equal(await loadClientId(directory), nextId);
+  await clearClientId(directory);
+  await clearClientId(directory);
+  assert.equal(await loadClientId(directory), null);
+  await fs.writeFile(path.join(directory, "client-id.txt"), "invalid");
+  await assert.rejects(loadClientId(directory), /saved application ID is invalid/);
+  const inaccessible = path.join(directory, "inaccessible");
+  await fs.mkdir(path.join(inaccessible, "client-id.txt"), { recursive: true });
+  await assert.rejects(loadClientId(inaccessible));
+  await assert.rejects(saveClientId(inaccessible, id));
+  await assert.rejects(clearClientId(inaccessible));
+});
 
 test("scan and report files round-trip and invalid or oversized scans are rejected", async (t) => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "cleaner-scan-"));

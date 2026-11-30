@@ -5,6 +5,7 @@ const { enableSystemCertificates } = require("./system-ca");
 const { createIcon } = require("./icon");
 const { createScanPowerGuard } = require("./scan-power");
 const { writeJson, writeScan, readScan } = require("./scan-file");
+const { loadClientId, saveClientId, clearClientId } = require("./client-id-store");
 
 enableSystemCertificates();
 
@@ -52,6 +53,9 @@ app.whenReady().then(() => {
 });
 
 ipcMain.handle("signin", (_event, clientId) => service.signIn(clientId));
+ipcMain.handle("load-client-id", () => loadClientId(app.getPath("userData")));
+ipcMain.handle("save-client-id", (_event, clientId) => saveClientId(app.getPath("userData"), clientId));
+ipcMain.handle("clear-client-id", () => clearClientId(app.getPath("userData")));
 ipcMain.handle("cancel-signin", () => service.cancelSignIn());
 ipcMain.handle("scan", (_event, scanId) => scanPower.run(() => service.scan(scanId)));
 ipcMain.handle("cancel-scan", () => service.cancelScan());

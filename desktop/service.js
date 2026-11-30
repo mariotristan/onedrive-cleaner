@@ -1,4 +1,5 @@
 const { GraphClient, scan } = require("../onedrive-sizes");
+const { validClientId } = require("./client-id-store");
 
 const graph = "https://graph.microsoft.com/v1.0";
 
@@ -93,7 +94,7 @@ class CleanerService {
       this.driveId = null;
       this.scanCreatedAt = null;
       this.lastReport = null;
-      if (typeof clientId !== "string" || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(clientId)) {
+      if (!validClientId(clientId)) {
         throw new Error("Enter a valid application (client) ID.");
       }
       const controller = new AbortController();
