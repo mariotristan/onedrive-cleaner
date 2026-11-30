@@ -5,7 +5,7 @@ const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { JSDOM } = require("jsdom");
 
-function setup() {
+function setup(overrides = {}) {
   const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
   const script = fs.readFileSync(path.join(__dirname, "renderer.js"), "utf8");
   const dom = new JSDOM(html, { runScripts: "outside-only" });
@@ -14,6 +14,9 @@ function setup() {
   dom.window.cleaner = {
     storage: async () => ({ quota: { used: 100, total: 1000 } }),
     onProgress: (callback) => { progress = callback; },
+    loadClientId: async () => null,
+    saveClientId: async () => {},
+    clearClientId: async () => {},
     openSignIn: async () => {},
     signIn: async (id) => {
       calls.push(["signin", id]);
@@ -32,6 +35,7 @@ function setup() {
       progress({ type: "deletion", data: { phase: "deleted", completed: 1, total: 1, id: ids[0], path: "/one.mp4" } });
       return { cancelled: false, deleted: 1 };
     },
+    ...overrides,
   };
   dom.window.eval(`${script}\n//# sourceURL=${pathToFileURL(path.join(__dirname, "renderer.js")).href}`);
   return { dom, document: dom.window.document, calls, emitProgress: (event) => progress(event) };
@@ -39,8 +43,114 @@ function setup() {
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
+test("remember app ID is opt-in, restores, updates after sign-in, and clears on opt-out", async () => {
+  const firstId = "01234567-89ab-cdef-0123-456789abcdef";
+  const nextId = "abcdef01-2345-6789-abcd-ef0123456789";
+  let saved = null;
+  const overrides = {
+    loadClientId: async () => saved,
+    saveClientId: async (id) => { saved = id; },
+    clearClientId: async () => { saved = null; },
+  };
+  const first = setup(overrides);
+  try {
+    await settle();
+    const id = first.document.getElementById("client-id");
+    const remember = first.document.getElementById("remember-id");
+    id.value = firstId;
+    id.dispatchEvent(new first.dom.window.Event("input"));
+    first.document.getElementById("signin-form").dispatchEvent(new first.dom.window.Event("submit", { cancelable: true }));
+    await settle();
+    assert.equal(saved, null);
+    remember.checked = true;
+    remember.dispatchEvent(new first.dom.window.Event("change"));
+    first.document.getElementById("signin-form").dispatchEvent(new first.dom.window.Event("submit", { cancelable: true }));
+    await settle();
+    assert.equal(saved, firstId);
+  } finally { first.dom.window.close(); }
+
+  const second = setup(overrides);
+  try {
+    await settle();
+    const id = second.document.getElementById("client-id");
+    const remember = second.document.getElementById("remember-id");
+    assert.equal(id.value, firstId);
+    assert.equal(remember.checked, true);
+    id.value = nextId;
+    id.dispatchEvent(new second.dom.window.Event("input"));
+    second.document.getElementById("signin-form").dispatchEvent(new second.dom.window.Event("submit", { cancelable: true }));
+    await settle();
+    assert.equal(saved, nextId);
+    remember.checked = false;
+    remember.dispatchEvent(new second.dom.window.Event("change"));
+    await settle();
+    assert.equal(saved, null);
+  } finally { second.dom.window.close(); }
+});
+
+test("a delayed remembered ID never overwrites an edited form", async () => {
+  let finishLoad;
+  const { dom, document } = setup({ loadClientId: () => new Promise((resolve) => { finishLoad = resolve; }) });
+  try {
+    const id = document.getElementById("client-id");
+    assert.equal(id.disabled, true);
+    assert.equal(document.getElementById("signin-button").disabled, true);
+    id.value = "typed by user";
+    id.dispatchEvent(new dom.window.Event("input"));
+    finishLoad("01234567-89ab-cdef-0123-456789abcdef");
+    await settle();
+    assert.equal(id.value, "typed by user");
+    assert.equal(document.getElementById("remember-id").checked, false);
+    assert.equal(id.disabled, false);
+  } finally { dom.window.close(); }
+});
+
+test("remembered ID errors are visible without blocking sign-in, and failed removal keeps the option checked", async () => {
+  const { dom, document } = setup({
+    loadClientId: async () => { throw new Error("read denied"); },
+    saveClientId: async () => { throw new Error("write denied"); },
+    clearClientId: async () => { throw new Error("remove denied"); },
+  });
+  try {
+    await settle();
+    const feedback = document.getElementById("remember-feedback");
+    const remember = document.getElementById("remember-id");
+    assert.match(feedback.textContent, /read denied/);
+    remember.checked = true;
+    remember.dispatchEvent(new dom.window.Event("change"));
+    document.getElementById("signin-form").dispatchEvent(new dom.window.Event("submit", { cancelable: true }));
+    await settle();
+    assert.equal(document.getElementById("connection-state").textContent, "Connected");
+    assert.match(feedback.textContent, /write denied/);
+    remember.checked = false;
+    remember.dispatchEvent(new dom.window.Event("change"));
+    await settle();
+    assert.equal(remember.checked, true);
+    assert.match(feedback.textContent, /remove denied/);
+  } finally { dom.window.close(); }
+});
+
+test("failed sign-in never saves the app ID", async () => {
+  let saves = 0;
+  const { dom, document } = setup({
+    signIn: async () => { throw new Error("sign-in failed"); },
+    saveClientId: async () => { saves += 1; },
+  });
+  try {
+    await settle();
+    const remember = document.getElementById("remember-id");
+    remember.checked = true;
+    remember.dispatchEvent(new dom.window.Event("change"));
+    document.getElementById("signin-form").dispatchEvent(new dom.window.Event("submit", { cancelable: true }));
+    await settle();
+    assert.equal(saves, 0);
+    assert.match(document.getElementById("status").textContent, /sign-in failed/);
+  } finally { dom.window.close(); }
+});
+
 test("dashboard summarizes all scanned files, ignores filters, and tracks deletions", async () => {
   const { dom, document, emitProgress } = setup();
+  await settle();
   const element = (id) => document.getElementById(id);
   try {
     dom.window.cleaner.scan = async () => [
@@ -97,6 +207,7 @@ test("dashboard summarizes all scanned files, ignores filters, and tracks deleti
 
 test("dashboard handles saved, empty and zero-byte scans and clears when a scan is cancelled", async () => {
   const { dom, document } = setup();
+  await settle();
   const element = (id) => document.getElementById(id);
   let rejectScan;
   try {
@@ -132,6 +243,7 @@ test("dashboard handles saved, empty and zero-byte scans and clears when a scan 
 
 test("detailed dashboard ranks five extensions by total size and groups files without extensions", async () => {
   const { dom, document } = setup();
+  await settle();
   const element = (id) => document.getElementById(id);
   try {
     dom.window.cleaner.scan = async () => [
@@ -157,6 +269,7 @@ test("detailed dashboard ranks five extensions by total size and groups files wi
 
 test("quota and saved-scan errors are visible without losing the connection", async () => {
   const { dom, document } = setup();
+  await settle();
   const element = (id) => document.getElementById(id);
   try {
     dom.window.cleaner.storage = async () => { throw new Error("Quota unavailable"); };
@@ -180,6 +293,7 @@ test("quota and saved-scan errors are visible without losing the connection", as
 
 test("in-app client ID help opens registration and reports browser errors", async () => {
   const { dom, document } = setup();
+  await settle();
   const help = document.getElementById("setup-help");
   const button = document.getElementById("open-app-registrations");
   const feedback = document.getElementById("setup-feedback");
@@ -207,6 +321,7 @@ test("in-app client ID help opens registration and reports browser errors", asyn
 
 test("copy control displays the current code, reports errors and disables it at expiry", async () => {
   const { dom, document, emitProgress } = setup();
+  await settle();
   const element = (id) => document.getElementById(id);
   let rejectSignIn;
   try {
@@ -236,6 +351,7 @@ test("copy control displays the current code, reports errors and disables it at 
 
 test("scan shows live indeterminate progress and discards cancelled and stale results", async () => {
   const { dom, document, emitProgress } = setup();
+  await settle();
   const element = (id) => document.getElementById(id);
   let rejectScan;
   let nextScanId;
@@ -296,6 +412,7 @@ test("scan shows live indeterminate progress and discards cancelled and stale re
 
 test("abort discards results that arrive while the cancel request is pending", async () => {
   const { dom, document } = setup();
+  await settle();
   const element = (id) => document.getElementById(id);
   let finishScan;
   let finishCancel;
@@ -321,6 +438,7 @@ test("abort discards results that arrive while the cancel request is pending", a
 
 test("account button reflects connection and pending or failed switch state", async () => {
   const { dom, document } = setup();
+  await settle();
   const element = (id) => document.getElementById(id);
   try {
     assert.equal(element("signin-button").textContent, "Connect account");
@@ -351,6 +469,7 @@ test("account button reflects connection and pending or failed switch state", as
 
 test("file filters and ordering preserve hidden selections and reset confirmation", async () => {
   const { dom, document, calls } = setup();
+  await settle();
   const element = (id) => document.getElementById(id);
   try {
     dom.window.cleaner.scan = async () => [
@@ -405,6 +524,7 @@ test("file filters and ordering preserve hidden selections and reset confirmatio
 
 test("saved scans, quota, quick filters, inspection and reports appear in the UI", async () => {
   const { dom, document } = setup();
+  await settle();
   const element = (id) => document.getElementById(id);
   const opened = [];
   const files = [
@@ -453,6 +573,7 @@ test("saved scans, quota, quick filters, inspection and reports appear in the UI
 
 test("largest quick filter selects only the 50 biggest matching files", async () => {
   const { dom, document } = setup();
+  await settle();
   const element = (id) => document.getElementById(id);
   try {
     dom.window.cleaner.scan = async () => Array.from({ length: 51 }, (_, i) => ({
@@ -475,6 +596,7 @@ test("largest quick filter selects only the 50 biggest matching files", async ()
 
 test("desktop interface scans, filters, reviews selection and confirms deletion", async () => {
   const { dom, document, calls } = setup();
+  await settle();
   const element = (id) => document.getElementById(id);
   try {
     assert.equal(element("scan-button").disabled, true);
@@ -515,6 +637,7 @@ test("desktop interface scans, filters, reviews selection and confirms deletion"
 
 test("desktop interface requires a rescan after uncertain deletion", async () => {
   const { dom, document } = setup();
+  await settle();
   const element = (id) => document.getElementById(id);
   try {
     dom.window.cleaner.delete = async () => { throw new Error("state may be uncertain"); };
@@ -538,6 +661,7 @@ test("desktop interface requires a rescan after uncertain deletion", async () =>
 
 test("desktop shows actionable scan errors without Electron IPC boilerplate", async () => {
   const { dom, document } = setup();
+  await settle();
   const element = (id) => document.getElementById(id);
   try {
     dom.window.cleaner.scan = async () => {
@@ -566,6 +690,7 @@ test("desktop replaces a pending device code and clears expired codes", async ()
   try {
     retryDom.window.cleaner = {
       onProgress: (callback) => { progress = callback; },
+      loadClientId: async () => null,
       signIn: () => {
         attempts += 1;
         progress({ type: "signin", data: { message: `Use code CODE${attempts}`, userCode: `CODE${attempts}`, expiresAt: Date.now() + 30000 } });
@@ -574,6 +699,7 @@ test("desktop replaces a pending device code and clears expired codes", async ()
       cancelSignIn: async () => { rejectSignIn(new Error("cancelled")); },
     };
     retryDom.window.eval(script);
+    await settle();
     retryElement("signin-form").dispatchEvent(new retryDom.window.Event("submit", { cancelable: true }));
     assert.equal(retryElement("device-message").textContent, "Use code CODE1");
     assert.equal(retryElement("device-code").textContent, "CODE1");

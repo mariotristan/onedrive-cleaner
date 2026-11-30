@@ -24,6 +24,9 @@
         <form id="signin-form" class="signin-form">
           <label for="client-id">Application (client) ID</label>
           <input id="client-id" placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off" spellcheck="false" required>
+          <label class="remember-id"><input id="remember-id" type="checkbox"> Remember app ID on this device</label>
+          <span class="caption">Saved after successful sign-in; uncheck to remove. No tokens or codes are saved.</span>
+          <span id="remember-feedback" class="caption" role="status" aria-live="polite"></span>
           <button id="signin-button" class="button accent-outline" type="submit">Connect account</button>
         </form>
         <div id="device-panel" class="device-panel" hidden>

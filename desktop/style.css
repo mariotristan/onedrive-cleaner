@@ -49,8 +49,10 @@ p { color: var(--text-2); }
 .pane-note { font-size: 12px; line-height: 16px; padding: 0 4px; }
 .pane-note strong { color: var(--text); }
 .signin-form, .field { display: flex; flex-direction: column; gap: 8px; }
+.remember-id { display: flex; align-items: center; gap: 8px; color: var(--text); }
+#remember-feedback { color: var(--critical); overflow-wrap: anywhere; }
 label, .field { font-size: 12px; line-height: 16px; color: var(--text-2); }
-.signin-form input { font-family: Consolas, "Cascadia Mono", monospace; font-size: 12px; letter-spacing: -.03em; padding: 0 8px; }
+.signin-form input:not([type="checkbox"]) { font-family: Consolas, "Cascadia Mono", monospace; font-size: 12px; letter-spacing: -.03em; padding: 0 8px; }
 .summary { margin: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .summary div { background: var(--subtle); border-radius: 4px; padding: 8px 10px; }
 .summary dt { font-size: 12px; color: var(--text-2); }

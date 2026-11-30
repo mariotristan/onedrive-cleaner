@@ -12,6 +12,10 @@ let requestingNewCode = false;
 let deviceCodeTimer;
 let deviceCodeVersion = 0;
 let dashboardFiles = null;
+let preferenceTouched = false;
+let preferenceBusy = false;
+let preferenceCleared = false;
+let preferenceLoading = true;
 const photoExtensions = new Set([".jpg", ".jpeg", ".png", ".gif", ".heic", ".heif", ".webp", ".tif", ".tiff", ".bmp", ".raw"]);
 const documentExtensions = new Set([".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".txt", ".rtf", ".odt", ".ods", ".odp"]);
 
@@ -50,8 +54,9 @@ function totalBytes(rows) {
 
 function updateControls() {
   $("signin-button").textContent = connected ? "Switch account" : "Connect account";
-  $("signin-button").disabled = busy;
-  $("client-id").disabled = busy;
+  $("signin-button").disabled = busy || preferenceBusy || preferenceLoading;
+  $("client-id").disabled = busy || preferenceBusy || preferenceLoading;
+  $("remember-id").disabled = busy || preferenceBusy || preferenceLoading;
   $("scan-button-label").textContent = scanCancelling ? "Stopping scan..." : scanning ? "Abort scan" : "Scan OneDrive";
   $("scan-button").disabled = scanning ? scanCancelling : busy || !connected;
   $("filter").disabled = busy || !scanned;
@@ -386,6 +391,8 @@ async function operation(work) {
 }
 
 function startSignIn() {
+  preferenceTouched = true;
+  const clientId = $("client-id").value.trim();
   signInOperation = operation(async () => {
     connected = false;
     scanned = false;
@@ -406,7 +413,7 @@ function startSignIn() {
     $("progress").setAttribute("aria-label", "Signing in");
     $("progress").hidden = false;
     try {
-      await window.cleaner.signIn($("client-id").value.trim());
+      await window.cleaner.signIn(clientId);
     } catch (error) {
       $("device-panel").hidden = true;
       $("device-message").textContent = "";
@@ -423,6 +430,14 @@ function startSignIn() {
     $("device-panel").hidden = true;
     clearDeviceCode();
     setStatus("Connected. Select Scan OneDrive to find files.");
+    if ($("remember-id").checked) {
+      try {
+        await window.cleaner.saveClientId(clientId);
+        $("remember-feedback").textContent = "";
+      } catch (error) {
+        $("remember-feedback").textContent = `Could not save app ID: ${preferenceError(error)}`;
+      }
+    }
     try {
       const storage = await window.cleaner.storage();
       showStorage(storage.quota);
@@ -437,8 +452,47 @@ function startSignIn() {
 
 $("signin-form").addEventListener("submit", (event) => {
   event.preventDefault();
-  if (!busy) startSignIn();
+  if (!busy && !preferenceBusy && !preferenceLoading) startSignIn();
 });
+
+$("client-id").addEventListener("input", () => { preferenceTouched = true; });
+$("remember-id").addEventListener("change", async () => {
+  preferenceTouched = true;
+  $("remember-feedback").textContent = "";
+  if ($("remember-id").checked) return;
+  preferenceBusy = true;
+  updateControls();
+  try {
+    await window.cleaner.clearClientId();
+    preferenceCleared = true;
+    $("remember-feedback").textContent = "";
+  } catch (error) {
+    $("remember-id").checked = true;
+    $("remember-feedback").textContent = `Could not remove saved app ID: ${preferenceError(error)}`;
+  } finally {
+    preferenceBusy = false;
+    updateControls();
+  }
+});
+
+function preferenceError(error) {
+  return error.message.replace(/^Error invoking remote method '[^']+': (?:Error|TypeError): /, "");
+}
+
+async function loadRememberedClientId() {
+  try {
+    const clientId = await window.cleaner.loadClientId();
+    if (!preferenceTouched && !$("client-id").value && clientId) {
+      $("client-id").value = clientId;
+      $("remember-id").checked = true;
+    }
+  } catch (error) {
+    if (!preferenceCleared) $("remember-feedback").textContent = `Could not load saved app ID: ${preferenceError(error)}`;
+  } finally {
+    preferenceLoading = false;
+    updateControls();
+  }
+}
 
 $("new-code").addEventListener("click", async () => {
   if (requestingNewCode || !signInOperation) return;
@@ -659,3 +713,4 @@ window.cleaner.onProgress(({ type, data }) => {
 });
 
 render();
+loadRememberedClientId();

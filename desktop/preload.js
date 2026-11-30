@@ -2,6 +2,9 @@ const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("cleaner", {
   signIn: (clientId) => ipcRenderer.invoke("signin", clientId),
+  loadClientId: () => ipcRenderer.invoke("load-client-id"),
+  saveClientId: (clientId) => ipcRenderer.invoke("save-client-id", clientId),
+  clearClientId: () => ipcRenderer.invoke("clear-client-id"),
   cancelSignIn: () => ipcRenderer.invoke("cancel-signin"),
   scan: (scanId) => ipcRenderer.invoke("scan", scanId),
   cancelScan: () => ipcRenderer.invoke("cancel-scan"),
