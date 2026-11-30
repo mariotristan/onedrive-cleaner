@@ -11,6 +11,7 @@ let signInOperation = null;
 let requestingNewCode = false;
 let deviceCodeTimer;
 let deviceCodeVersion = 0;
+let dashboardFiles = null;
 const photoExtensions = new Set([".jpg", ".jpeg", ".png", ".gif", ".heic", ".heif", ".webp", ".tif", ".tiff", ".bmp", ".raw"]);
 const documentExtensions = new Set([".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".txt", ".rtf", ".odt", ".ods", ".odp"]);
 
@@ -108,6 +109,7 @@ function installResults(files) {
   const options = [new Option("All extensions", ""), ...[...new Set(videos.map(extensionOf))].sort().map((extension) => new Option(extension, extension))];
   $("extension").replaceChildren(...options);
   scanned = true;
+  $("scan-dashboard").open = true;
 }
 
 function showReport(report) {
@@ -133,6 +135,60 @@ function element(tag, className, text) {
   if (className) node.className = className;
   if (text !== undefined) node.textContent = text;
   return node;
+}
+
+function chartRow(label, value, percentage) {
+  const row = element("div", "chart-row");
+  const heading = element("div", "chart-label");
+  const name = element("span", "chart-name", label);
+  name.title = label;
+  heading.append(name, element("span", "chart-value", value));
+  const track = element("span", "chart-track");
+  track.setAttribute("aria-hidden", "true");
+  const fill = element("span", "chart-fill");
+  fill.style.width = `${percentage}%`;
+  track.append(fill);
+  row.append(heading, track);
+  return row;
+}
+
+function renderDashboard() {
+  $("scan-dashboard").hidden = !scanned;
+  if (!scanned) {
+    dashboardFiles = null;
+    $("category-chart").replaceChildren();
+    $("largest-chart").replaceChildren();
+    return;
+  }
+  if (dashboardFiles === videos) return;
+  const groups = [
+    { name: "Videos", bytes: 0n, count: 0 },
+    { name: "Photos", bytes: 0n, count: 0 },
+    { name: "Documents", bytes: 0n, count: 0 },
+    { name: "Other", bytes: 0n, count: 0 },
+  ];
+  const largest = [];
+  for (const file of videos) {
+    const extension = extensionOf(file);
+    const group = file.isVideo ? groups[0] : photoExtensions.has(extension) ? groups[1] :
+      documentExtensions.has(extension) ? groups[2] : groups[3];
+    group.bytes += BigInt(file.bytes);
+    group.count += 1;
+    largest.push(file);
+    largest.sort((a, b) => b.bytes - a.bytes || a.path.localeCompare(b.path));
+    if (largest.length > 3) largest.pop();
+  }
+  const total = totalBytes(videos);
+  const percentage = (amount, maximum) => maximum ? Number(amount * 10000n / maximum) / 100 : 0;
+  $("category-chart").replaceChildren(...groups.map((group) => {
+    const share = percentage(group.bytes, total);
+    return chartRow(group.name, `${formatSize(group.bytes)} · ${group.count} ${group.count === 1 ? "file" : "files"} · ${share}%`, share);
+  }));
+  const maximum = largest.length ? BigInt(largest[0].bytes) : 0n;
+  $("largest-chart").replaceChildren(...(largest.length
+    ? largest.map((file) => chartRow(file.path, formatSize(file.bytes), percentage(BigInt(file.bytes), maximum)))
+    : [element("p", "caption", "No files in this scan.")]));
+  dashboardFiles = videos;
 }
 
 function fileIcon(isVideo) {
@@ -201,6 +257,7 @@ function openCell(file) {
 function render() {
   const visible = visibleVideos();
   const chosen = selectedRows();
+  renderDashboard();
   $("video-count").textContent = scanned ? String(videos.length) : "—";
   $("video-size").textContent = scanned ? formatSize(totalBytes(videos)) : "—";
   $("selected-count").textContent = `${chosen.length} files`;

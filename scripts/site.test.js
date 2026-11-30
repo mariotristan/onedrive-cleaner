@@ -3,6 +3,24 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { JSDOM } = require("jsdom");
+const { createIcon } = require("../desktop/icon");
+
+test("desktop and website branding use the generated icon", () => {
+  const root = path.join(__dirname, "..");
+  const icon = createIcon(256);
+  for (const file of ["desktop/icon.png", "docs/icon.png"]) {
+    assert.deepEqual(fs.readFileSync(path.join(root, file)), icon, file);
+  }
+  for (const file of ["desktop/index.html", "docs/index.html", "docs/_layouts/guide.html"]) {
+    const dom = new JSDOM(fs.readFileSync(path.join(root, file), "utf8"));
+    try {
+      assert.equal(dom.window.document.querySelector(".brand-icon, .brand-mark").getAttribute("src"), "icon.png");
+      if (file.startsWith("docs/")) assert.equal(dom.window.document.querySelector('link[rel="icon"]').getAttribute("href"), "icon.png");
+    } finally {
+      dom.window.close();
+    }
+  }
+});
 
 test("product page has valid local navigation and bundled assets", () => {
   const directory = path.join(__dirname, "..", "docs");

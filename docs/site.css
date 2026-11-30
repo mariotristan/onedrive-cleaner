@@ -19,7 +19,7 @@ a:focus-visible { outline: 3px solid #e8a92a; outline-offset: 4px; }
 .hero { background: radial-gradient(ellipse at 82% 7%, #344494 0, transparent 47%), radial-gradient(ellipse at 0% 85%, #1a245a 0, transparent 35%), #0b1020; color: #f4f7ff; border-bottom: 5px solid var(--cyan); border-radius: 0 0 28px 28px; }
 .topbar { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 25px 0; }
 .brand { display: inline-flex; gap: 10px; align-items: center; color: #fff; font-weight: 800; letter-spacing: .03em; text-decoration: none; }
-.brand-icon { display: grid; place-items: center; width: 34px; height: 34px; border: 1px solid #59def0; border-radius: 12px; color: var(--cyan); background: #233a61; }
+.brand-icon { display: block; width: 34px; height: 34px; border-radius: 8px; }
 nav { display: flex; flex-wrap: wrap; gap: 4px; }
 .topbar nav { padding: 5px; background: #ffffff10; border: 1px solid #ffffff24; border-radius: 999px; }
 .topbar nav a { padding: 7px 12px; border-radius: 999px; color: #eef4ff; font-size: .85rem; text-decoration: none; }

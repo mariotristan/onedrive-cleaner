@@ -4,14 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'">
   <title>OneDrive File Cleaner</title>
   <link rel="stylesheet" href="style.css">
   <script src="renderer.js" defer></script>
 </head>
 <body>
   <header class="titlebar">
-    <div class="brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32" width="20" height="20"><path fill="#dfe7f0" d="M8 22a5 5 0 0 1-1-10 7 7 0 0 1 13-1 5 5 0 0 1 2 11Z"/><circle cx="23" cy="23" r="7" fill="#3f5b70"/><path d="m19 23 3 3 5-6" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+    <img class="brand-mark" src="icon.png" alt="" width="28" height="28">
     <h1>OneDrive File Cleaner</h1>
     <span class="title-caption">Personal account</span>
     <span class="badge" id="connection-state" role="status">Not connected</span>
@@ -106,6 +106,21 @@
       </div>
 
       <div class="table-wrap">
+        <details id="scan-dashboard" class="scan-dashboard" hidden>
+          <summary>Scan dashboard <span>All scanned files, regardless of filters</span></summary>
+          <div class="dashboard-grid">
+            <section aria-labelledby="breakdown-title">
+              <h3 id="breakdown-title">Storage by file type</h3>
+              <p class="caption">Categories use common extensions and video metadata.</p>
+              <div id="category-chart"></div>
+            </section>
+            <section aria-labelledby="largest-title">
+              <h3 id="largest-title">Largest files</h3>
+              <p class="caption">Up to three files, sorted by size.</p>
+              <div id="largest-chart"></div>
+            </section>
+          </div>
+        </details>
         <table>
           <thead><tr>
             <th scope="col" class="check-column"><input type="checkbox" id="select-visible" aria-label="Select visible files" disabled></th>

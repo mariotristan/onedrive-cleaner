@@ -39,6 +39,77 @@ function setup() {
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
+test("dashboard summarizes all scanned files, ignores filters, and tracks deletions", async () => {
+  const { dom, document, emitProgress } = setup();
+  const element = (id) => document.getElementById(id);
+  try {
+    dom.window.cleaner.scan = async () => [
+      { id: "v", path: "/video.jpg", bytes: 400, isVideo: true },
+      { id: "p", path: "/photo.JPG", bytes: 300, isVideo: false },
+      { id: "d", path: "/notes.pdf", bytes: 200, isVideo: false },
+      { id: "o", path: "/archive.zip", bytes: 100, isVideo: false },
+    ];
+    assert.equal(element("scan-dashboard").hidden, true);
+    element("signin-form").dispatchEvent(new dom.window.Event("submit", { cancelable: true }));
+    await settle();
+    element("scan-button").click();
+    await settle();
+    assert.equal(element("scan-dashboard").hidden, false);
+    assert.equal(element("scan-dashboard").open, true);
+    const categoryRows = () => [...document.querySelectorAll("#category-chart .chart-row")];
+    assert.deepEqual(categoryRows().map((row) => row.textContent), [
+      "Videos400 B · 1 file · 40%", "Photos300 B · 1 file · 30%",
+      "Documents200 B · 1 file · 20%", "Other100 B · 1 file · 10%",
+    ]);
+    assert.deepEqual(categoryRows().map((row) => row.querySelector(".chart-fill").style.width), ["40%", "30%", "20%", "10%"]);
+    assert.deepEqual([...document.querySelectorAll("#largest-chart .chart-name")].map((node) => node.textContent),
+      ["/video.jpg", "/photo.JPG", "/notes.pdf"]);
+    element("filter").value = "video";
+    element("filter").dispatchEvent(new dom.window.Event("input"));
+    assert.equal(categoryRows()[1].textContent, "Photos300 B · 1 file · 30%");
+    emitProgress({ type: "deletion", data: { phase: "deleted", completed: 1, total: 1, id: "v", path: "/video.jpg" } });
+    assert.equal(categoryRows()[0].textContent, "Videos0 B · 0 files · 0%");
+    assert.equal(document.querySelector("#largest-chart .chart-name").textContent, "/photo.JPG");
+    element("signin-form").dispatchEvent(new dom.window.Event("submit", { cancelable: true }));
+    assert.equal(element("scan-dashboard").hidden, true);
+    assert.equal(element("category-chart").textContent, "");
+    await settle();
+  } finally {
+    dom.window.close();
+  }
+});
+
+test("dashboard handles saved, empty and zero-byte scans and clears when a scan is cancelled", async () => {
+  const { dom, document } = setup();
+  const element = (id) => document.getElementById(id);
+  let rejectScan;
+  try {
+    element("signin-form").dispatchEvent(new dom.window.Event("submit", { cancelable: true }));
+    await settle();
+    dom.window.cleaner.loadScan = async () => ({ files: [
+      { id: "zero", path: "/empty.txt", bytes: 0, isVideo: false },
+    ], createdAt: "2020-01-01T00:00:00Z" });
+    element("load-scan").click();
+    await settle();
+    assert.equal(element("scan-dashboard").hidden, false);
+    assert.match(element("category-chart").textContent, /Documents0 B · 1 file · 0%/);
+    assert.equal(document.querySelector("#largest-chart .chart-fill").style.width, "0%");
+    dom.window.cleaner.loadScan = async () => ({ files: [], createdAt: "2020-01-01T00:00:00Z" });
+    element("load-scan").click();
+    await settle();
+    assert.match(element("largest-chart").textContent, /No files in this scan/);
+    dom.window.cleaner.scan = () => new Promise((_resolve, reject) => { rejectScan = reject; });
+    dom.window.cleaner.cancelScan = async () => { rejectScan(new Error("Scan cancelled.")); };
+    element("scan-button").click();
+    assert.equal(element("scan-dashboard").hidden, true);
+    element("scan-button").click();
+    await settle();
+    assert.equal(element("scan-dashboard").hidden, true);
+  } finally {
+    dom.window.close();
+  }
+});
+
 test("quota and saved-scan errors are visible without losing the connection", async () => {
   const { dom, document } = setup();
   const element = (id) => document.getElementById(id);
@@ -370,6 +441,8 @@ test("desktop interface scans, filters, reviews selection and confirms deletion"
     assert.equal(element("video-count").textContent, "1");
     assert.equal(element("selected-count").textContent, "0 files");
     assert.match(element("status").textContent, /Moved 1 file/);
+    assert.match(element("category-chart").textContent, /Videos2\.00 KiB · 1 file · 100%/);
+    assert.equal(document.querySelector("#largest-chart .chart-name").textContent, "/two.mov");
   } finally {
     dom.window.close();
   }
@@ -392,6 +465,7 @@ test("desktop interface requires a rescan after uncertain deletion", async () =>
     assert.match(element("status").textContent, /state may be uncertain.*Scan again/);
     assert.equal(element("delete-button").disabled, true);
     assert.equal(element("scan-button").disabled, false);
+    assert.equal(element("scan-dashboard").hidden, true);
   } finally {
     dom.window.close();
   }
