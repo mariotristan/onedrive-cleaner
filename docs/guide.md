@@ -23,6 +23,10 @@ Review and filter files before confirming a deletion (example data shown):
 
 ![Desktop file review in dark mode with example files and two selected](screenshots/file-review.png)
 
+The scan dashboard summarizes storage by file type and highlights the largest files (example data shown):
+
+![Desktop scan dashboard with example storage categories and largest files](screenshots/scan-dashboard.png)
+
 The app also includes client ID setup guidance:
 
 ![Desktop account setup guidance in light mode](screenshots/setup-help.png)

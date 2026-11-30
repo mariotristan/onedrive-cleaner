@@ -50,6 +50,9 @@ h2 em { color: #4355c8; }
 .hero-shot { min-width: 0; margin: 0; }
 .hero-shot img { display: block; width: 100%; height: auto; border: 1px solid #ffffff40; border-radius: 17px; box-shadow: 0 20px 70px #0008, 0 0 0 1px #31d9ed50; }
 figcaption { margin-top: 12px; color: #afbdd5; font-size: .8rem; }
+.preview-shot { min-width: 0; margin: 0; }
+.preview-shot img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 16px; }
+.preview-shot figcaption { color: var(--muted); }
 section { padding: 90px 0; }
 .soft { background: var(--soft); }
 .intro { max-width: 620px; color: var(--muted); font-size: 1.08rem; }
