@@ -1,0 +1,52 @@
+name: Product feedback
+description: Share an idea, suggestion, or experience with OneDrive File Cleaner.
+title: "[Feedback]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping improve OneDrive File Cleaner! Issues are public: do not include sign-in codes, tokens, client IDs, private file names, or other sensitive information.
+  - type: dropdown
+    id: type
+    attributes:
+      label: What kind of feedback is this?
+      options:
+        - Feature idea
+        - Improvement to an existing feature
+        - General feedback
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: feedback
+    attributes:
+      label: Your feedback
+      description: Describe your idea or experience and what you would like to see changed.
+    validations:
+      required: true
+  - type: textarea
+    id: motivation
+    attributes:
+      label: Why would this help?
+      description: Tell us about the problem, your workflow, or who would benefit.
+    validations:
+      required: false
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Windows
+        - macOS
+        - Linux
+        - CLI
+        - Not applicable
+    validations:
+      required: false
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Add any other useful details or a screenshot with sensitive information removed.
+    validations:
+      required: false
