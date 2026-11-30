@@ -106,6 +106,23 @@
       </div>
 
       <div class="table-wrap">
+        <section id="scan-live" class="scan-live" aria-labelledby="scan-live-title" hidden>
+          <div class="scan-live-heading">
+            <span class="scan-orbit" aria-hidden="true"><span></span></span>
+            <div>
+              <p class="scan-kicker">Live scan</p>
+              <h2 id="scan-live-title">Scanning your OneDrive</h2>
+              <p id="scan-live-message">Files will appear after the scan completes.</p>
+            </div>
+          </div>
+          <div class="scan-metrics">
+            <div class="scan-metric"><span class="scan-metric-label">Items scanned</span><strong id="scan-items">—</strong></div>
+            <div class="scan-metric"><span class="scan-metric-label">Videos found</span><strong id="scan-videos">—</strong></div>
+            <div class="scan-metric"><span class="scan-metric-label">Folders completed</span><strong id="scan-folders">—</strong></div>
+            <div class="scan-metric"><span class="scan-metric-label">Folders queued</span><strong id="scan-queued">—</strong></div>
+          </div>
+          <p class="scan-live-note">The total number of items is not known until the scan finishes.</p>
+        </section>
         <details id="scan-dashboard" class="scan-dashboard" hidden>
           <summary>Scan dashboard <span>All scanned files, regardless of filters</span></summary>
           <div class="dashboard-grid">
@@ -140,7 +157,7 @@
             </div>
           </details>
         </details>
-        <table>
+        <table id="file-table">
           <thead><tr>
             <th scope="col" class="check-column"><input type="checkbox" id="select-visible" aria-label="Select visible files" disabled></th>
             <th scope="col">Name</th>

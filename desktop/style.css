@@ -120,6 +120,22 @@ progress:indeterminate::-webkit-progress-value { background: transparent; }
 
 /* Data grid */
 .table-wrap { flex: 1; min-height: 0; overflow: auto; }
+.scan-live { max-width: 1000px; margin: 40px auto; padding: 28px; border: 1px solid var(--stroke); border-radius: 12px; background: radial-gradient(ellipse at top right, var(--selected), transparent 60%), var(--card); }
+.scan-live-heading { display: flex; align-items: center; gap: 18px; }
+.scan-live-heading h2 { font-size: 24px; line-height: 30px; }
+.scan-live-heading p:not(.scan-kicker) { margin-top: 4px; }
+.scan-kicker { color: var(--accent-text); font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.scan-orbit { flex: none; display: grid; place-items: center; width: 52px; height: 52px; border: 2px solid var(--accent); border-radius: 50%; box-shadow: 0 0 0 6px var(--selected); }
+.scan-orbit span { width: 16px; height: 16px; border-radius: 50%; background: var(--accent); }
+.scan-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-top: 28px; }
+.scan-metric { min-width: 0; padding: 16px; border: 1px solid var(--stroke); border-radius: 8px; background: var(--layer); }
+.scan-metric-label { display: block; color: var(--text-2); font-size: 12px; font-weight: 600; }
+.scan-metric strong { display: block; margin-top: 8px; color: var(--accent-text); font-size: clamp(24px, 3vw, 36px); line-height: 1.2; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.scan-live-note { margin-top: 18px; font-size: 12px; }
+@media (prefers-reduced-motion: no-preference) {
+  .scan-orbit { animation: scan-pulse 2s ease-in-out infinite; }
+  @keyframes scan-pulse { 50% { box-shadow: 0 0 0 12px transparent; transform: scale(1.05); } }
+}
 .scan-dashboard { padding: 12px 16px; border-bottom: 1px solid var(--stroke); background: var(--card); }
 .scan-dashboard summary { width: auto; font-size: 14px; }
 .scan-dashboard summary span { color: var(--text-2); font-size: 12px; font-weight: 400; margin-left: 8px; }
@@ -211,6 +227,7 @@ summary { cursor: pointer; color: var(--accent-text); font-weight: 600; width: m
 }
 @media (max-width: 650px) {
   .dashboard-grid, .detail-grid { grid-template-columns: 1fr; }
+  .scan-live { margin: 16px; padding: 20px; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .button, tbody tr { transition: background-color .083s linear; }

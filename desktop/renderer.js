@@ -316,7 +316,7 @@ function render() {
   $("selected-count").textContent = `${chosen.length} files`;
   $("selected-size").textContent = formatSize(totalBytes(chosen));
   $("potential-space").textContent = `Potential space to recover: ${formatSize(totalBytes(chosen))}`;
-  $("visible-count").textContent = scanned ? `${visible.length} of ${videos.length} shown` : "No scan yet";
+  $("visible-count").textContent = scanning ? "Scan in progress" : scanned ? `${visible.length} of ${videos.length} shown` : "No scan yet";
   $("select-visible").checked = visible.length > 0 && visible.every((video) => selected.has(video.id));
   $("select-visible").indeterminate = visible.some((video) => selected.has(video.id)) && !$("select-visible").checked;
   const visibleIds = new Set(visible.map((file) => file.id));
@@ -351,9 +351,13 @@ function render() {
     fragment.append(row);
   }
   list.append(fragment);
-  $("empty").hidden = visible.length > 0;
-  $("empty").firstElementChild.textContent = scanning ? "Scanning your OneDrive" : scanned ? "No files match these filters" : "Your files will appear here";
-  $("empty").lastElementChild.textContent = scanning ? "Files will appear after the scan completes." : scanned ? "Try another search or scan again." : connected ? "Select Scan OneDrive to find files." : "Connect your account, then start a scan.";
+  $("scan-live").hidden = !scanning;
+  $("file-table").hidden = scanning;
+  $("scan-live-title").textContent = scanCancelling ? "Stopping your scan" : "Scanning your OneDrive";
+  $("scan-live-message").textContent = scanCancelling ? "Waiting for the scan to stop." : "Files will appear after the scan completes.";
+  $("empty").hidden = scanning || visible.length > 0;
+  $("empty").firstElementChild.textContent = scanned ? "No files match these filters" : "Your files will appear here";
+  $("empty").lastElementChild.textContent = scanned ? "Try another search or scan again." : connected ? "Select Scan OneDrive to find files." : "Connect your account, then start a scan.";
   $("selection-review").hidden = !chosen.length;
   const review = document.createDocumentFragment();
   for (const video of chosen) {
@@ -487,14 +491,14 @@ $("scan-button").addEventListener("click", async () => {
   if (scanning) {
     if (scanCancelling) return;
     scanCancelling = true;
-    updateControls();
+    render();
     setStatus("Stopping scan...");
     try {
       await window.cleaner.cancelScan();
     } catch (error) {
       if (scanning) {
         scanCancelling = false;
-        updateControls();
+        render();
         setStatus(`Could not stop the scan: ${error.message}`, true);
       }
     }
@@ -502,6 +506,7 @@ $("scan-button").addEventListener("click", async () => {
   }
   if (busy || !connected) return;
   scanning = true;
+  for (const id of ["scan-items", "scan-videos", "scan-folders", "scan-queued"]) $(id).textContent = "—";
   const currentScanId = ++scanId;
   await operation(async () => {
     scanned = false;
@@ -636,6 +641,10 @@ window.cleaner.onProgress(({ type, data }) => {
     } else {
       setStatus(`Scanning files and folders: ${data.items} items, ${data.videos} videos found. ${data.completedFolders} folders completed; ${data.pendingFolders} queued.`);
       $("progress-value").textContent = `${data.items} items · ${data.completedFolders} folders`;
+      $("scan-items").textContent = data.items.toLocaleString();
+      $("scan-videos").textContent = data.videos.toLocaleString();
+      $("scan-folders").textContent = data.completedFolders.toLocaleString();
+      $("scan-queued").textContent = data.pendingFolders.toLocaleString();
     }
   } else if (type === "deletion") {
     $("progress").value = data.completed;

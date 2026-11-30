@@ -96,6 +96,8 @@ Use **Quick filter** for the largest 50 matching files, files modified over a ye
 
 After a scan or opening a saved scan, the collapsible **Scan dashboard** shows the size and count of videos, photos, documents and other files, plus the three largest files. Categories are mutually exclusive: video metadata takes precedence, then photo and document extensions. The dashboard covers all scanned files, not just the current filter, and updates when files are deleted. Category sizes describe file sizes, not guaranteed quota recovery.
 
+While scanning, live counters show items encountered, videos found, folders completed and folders queued. The total is not known in advance, so progress remains indeterminate; results appear when the scan completes.
+
 Expand **Detailed dashboard** to see a storage distribution chart and the five file extensions using the most space, with counts and sizes. Files without an extension are grouped as `(none)`. The chart uses scanned file sizes, not the account's total quota; zero-byte scans have no distribution to plot.
 
 **Save scan** writes a JSON snapshot to a location you choose; **Open scan** reopens it after signing in to the same OneDrive, without rescanning. Snapshots contain private file names, paths, IDs and metadata but no credentials or tokens; protect and delete them as you would other sensitive files. They are not encrypted by the app. The app limits saved scans to 128 MiB. Results may be stale: before deletion, the app checks each file's ID, name, size, parent and version against OneDrive. Files with missing metadata, missing files, or changed files are skipped, and each deletion uses a version precondition. A scan is required again after a verification or deletion failure.
