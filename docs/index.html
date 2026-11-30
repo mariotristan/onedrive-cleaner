@@ -18,6 +18,7 @@
         <nav aria-label="Main navigation">
           <a href="#features">Features</a>
           <a href="#safety">Safety</a>
+          <a href="#roadmap">Planned</a>
           <a href="#install">Get started</a>
           <a href="guide.html">Guide</a>
           <a href="https://github.com/mariotristan/onedrive-cleaner">GitHub</a>
@@ -39,7 +40,7 @@
         </div>
         <figure class="hero-shot">
           <img src="screenshots/file-review.png" alt="OneDrive File Cleaner in dark mode showing example files and two selected items">
-          <figcaption>Review files by name, type and size before making a decision. Example data shown.</figcaption>
+          <figcaption>Review files before making a decision. Example data; screenshot shows an earlier interface.</figcaption>
         </figure>
       </div>
     </div>
@@ -52,11 +53,11 @@
         <h2>Less searching. <em>More clarity.</em></h2>
         <p class="intro">See what is taking up space and narrow the list to the files worth a closer look.</p>
         <div class="cards">
-          <article class="card"><span class="number">01</span><h3>Find the big files</h3><p>Scan your drive, sort by size, and filter for videos, photos, documents, older files or the largest results.</p></article>
+          <article class="card"><span class="number">01</span><h3>Find the big files</h3><p>Filter videos, photos, documents and other files, and set a minimum size with a slider or precise MiB value.</p></article>
           <article class="card"><span class="number">02</span><h3>Look before you delete</h3><p>Open a file in OneDrive to inspect it. Select only the files you want and review your selection, including files hidden by filters.</p></article>
           <article class="card"><span class="number">03</span><h3>Pick up where you left off</h3><p>Save a scan and reopen it for the same drive without another full scan. Files are checked again before deletion.</p></article>
-          <article class="card"><span class="number">04</span><h3>Know what's happening</h3><p>Follow live scan and deletion stages, abort a scan, and review a report of deleted, failed and skipped files.</p></article>
-          <article class="card"><span class="number">05</span><h3>See the bigger picture</h3><p>Review your scan dashboard, storage quota and estimated size selected for cleanup.</p></article>
+          <article class="card"><span class="number">04</span><h3>Know what's happening</h3><p>Watch live item and folder counters, abort a scan, and review deleted, failed and skipped files.</p></article>
+          <article class="card"><span class="number">05</span><h3>See the bigger picture</h3><p>Explore storage by category and extension, then select a chart segment to filter your files.</p></article>
           <article class="card"><span class="number">06</span><h3>Work your way</h3><p>Use the desktop app on Windows, macOS or Linux, or use the CLI for read-only reports and interactive cleanup.</p></article>
         </div>
       </div>
@@ -67,11 +68,11 @@
         <div>
           <span class="eyebrow">Scan dashboard</span>
           <h2>See where the <em>space goes.</em></h2>
-          <p class="intro">Explore file types and the largest files across your scan before choosing what to review.</p>
+          <p class="intro">See the largest files, a storage distribution chart and the extensions using the most space. Select a chart category to filter the file list.</p>
         </div>
         <figure class="preview-shot">
           <img src="screenshots/scan-dashboard.png" alt="Scan dashboard showing example storage by file type and largest files">
-          <figcaption>Example data shown. Dashboard totals cover all scanned files, regardless of filters.</figcaption>
+          <figcaption>Example data; screenshot shows an earlier interface. Dashboard totals cover all scanned files, regardless of filters.</figcaption>
         </figure>
       </div>
     </section>
@@ -87,7 +88,21 @@
           <div><h3>Changed files are skipped</h3><p>Saved scan results can go stale. The desktop app checks each file's identity and version before deletion.</p></div>
           <div><h3>Recovery isn't guaranteed</h3><p>Recycle-bin retention and recovery depend on OneDrive settings. Files may eventually be permanently deleted.</p></div>
           <div><h3>Space is an estimate</h3><p>Selected size is potential recovery, not a promise of immediate quota reduction. Recycle-bin and storage accounting can affect the result.</p></div>
-          <div><h3>Keep your reports private</h3><p>Saved scans and deletion reports contain private file information and are not encrypted by the app. Tokens stay in memory and aren't saved in scans.</p></div>
+          <div><h3>Keep your reports private</h3><p>Saved scans and deletion reports contain private file information and are not encrypted by the app. You can optionally remember your app ID locally; sign-in codes and tokens aren't saved.</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="roadmap">
+      <div class="wrap">
+        <span class="eyebrow">What's next</span>
+        <h2>Exploring cloud <em>migration.</em></h2>
+        <div class="card roadmap-card">
+          <span class="number">PROPOSED FEATURE</span>
+          <h3>Move files to another provider</h3>
+          <p>We're exploring migration from OneDrive to alternatives such as Google Drive, Apple iCloud, Amazon S3 and Azure Blob Storage. This is not available yet: provider APIs and feasibility still need investigation, and no release date is promised.</p>
+          <p>The proposal includes transfer progress, verification and explicit confirmation before any OneDrive originals are deleted.</p>
+          <a href="https://github.com/mariotristan/onedrive-cleaner/issues/1">Follow the migration feature request</a>
         </div>
       </div>
     </section>
@@ -100,7 +115,7 @@
         <ol class="steps">
           <li><strong>Download the installer.</strong> Choose Windows x64, macOS Intel or Apple Silicon, or Linux x64 from the <a href="https://github.com/mariotristan/onedrive-cleaner/releases">releases</a>. Builds are unsigned; macOS builds are not notarized.</li>
           <li><strong>Set up your client ID.</strong> Register an app for personal Microsoft accounts, enable public client flows, and add delegated Microsoft Graph permissions. The desktop app also includes setup help.</li>
-          <li><strong>Connect and scan.</strong> Enter your client ID, copy the sign-in code, open its paired Microsoft sign-in page and scan your drive.</li>
+          <li><strong>Connect and scan.</strong> Enter your client ID, optionally choose to remember it on this device, copy the sign-in code, open its paired Microsoft sign-in page and scan your drive.</li>
           <li><strong>Review before deleting.</strong> Filter and inspect results, select files, and confirm only when you're ready.</li>
         </ol>
         <div class="actions">

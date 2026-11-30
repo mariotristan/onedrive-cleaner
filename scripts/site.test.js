@@ -37,6 +37,13 @@ test("product page has valid local navigation and bundled assets", () => {
     }
     assert.match(document.getElementById("safety").textContent, /recycle bin/i);
     assert.match(document.getElementById("install").textContent, /Work and school accounts are not supported/);
+    assert.match(document.getElementById("features").textContent, /slider.*MiB/i);
+    assert.match(document.getElementById("features").textContent, /chart segment/i);
+    assert.match(document.getElementById("install").textContent, /remember it on this device/i);
+    const roadmap = document.getElementById("roadmap");
+    assert.match(roadmap.textContent, /not available yet/i);
+    assert.match(roadmap.textContent, /Google Drive.*iCloud.*Amazon S3.*Azure Blob Storage/);
+    assert.equal(roadmap.querySelector("a").href, "https://github.com/mariotristan/onedrive-cleaner/issues/1");
   } finally {
     dom.window.close();
   }

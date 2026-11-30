@@ -19,6 +19,8 @@ The product page is `docs/index.html`. The guide is rendered from this Markdown 
 
 ## Desktop screenshots
 
+These examples show an earlier interface; the usage guidance below reflects the latest version.
+
 Review and filter files before confirming a deletion (example data shown):
 
 ![Desktop file review in dark mode with example files and two selected](screenshots/file-review.png)
