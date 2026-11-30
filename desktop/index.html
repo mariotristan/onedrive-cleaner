@@ -63,9 +63,12 @@
       <section class="pane-section" aria-labelledby="filters-title">
         <h2 id="filters-title">Filters</h2>
         <label class="field">Quick filter<select id="quick-filter" disabled><option value="all">All results</option><option value="largest">Largest 50 files</option><option value="old">Older than 1 year</option><option value="photos">Photos</option><option value="documents">Documents</option><option value="videos">Videos</option></select></label>
-        <label class="field">Show<select id="file-kind" disabled><option value="videos">Videos</option><option value="all">All files</option></select></label>
+        <label class="field">Show<select id="file-kind" disabled><option value="videos">Videos</option><option value="photos">Photos</option><option value="documents">Documents</option><option value="other">Other</option><option value="all">All files</option></select></label>
         <label class="field">Extension<select id="extension" disabled><option value="">All extensions</option></select></label>
-        <label class="field">Minimum size<select id="min-size" disabled><option value="0">Any size</option><option value="1048576">1 MiB</option><option value="104857600">100 MiB</option><option value="1073741824">1 GiB</option></select></label>
+        <label class="field">Minimum size (MiB)<input id="min-size" type="number" min="0" step="any" value="0" aria-describedby="min-size-feedback" disabled></label>
+        <input id="min-size-slider" class="size-slider" type="range" min="0" max="0" step="1" value="0" aria-label="Minimum file size slider" disabled>
+        <span id="min-size-range" class="caption">0 B – 0 B</span>
+        <span id="min-size-feedback" class="caption size-feedback" role="status" aria-live="polite"></span>
       </section>
 
       <section class="pane-section" aria-labelledby="summary-title">
@@ -146,6 +149,7 @@
             <div class="detail-grid">
               <section aria-labelledby="pie-title">
                 <h3 id="pie-title">Storage distribution</h3>
+                <p class="caption">Select a chart segment or category to filter files. Select it again to clear.</p>
                 <div class="pie-layout">
                   <svg id="storage-pie" class="storage-pie" viewBox="0 0 100 100" aria-hidden="true"></svg>
                   <div id="pie-legend" class="pie-legend"></div>

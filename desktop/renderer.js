@@ -16,8 +16,10 @@ let preferenceTouched = false;
 let preferenceBusy = false;
 let preferenceCleared = false;
 let preferenceLoading = true;
+let minimumBytes = 0;
 const photoExtensions = new Set([".jpg", ".jpeg", ".png", ".gif", ".heic", ".heif", ".webp", ".tif", ".tiff", ".bmp", ".raw"]);
 const documentExtensions = new Set([".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".txt", ".rtf", ".odt", ".ods", ".odp"]);
+const categoryIndex = { videos: 0, photos: 1, documents: 2, other: 3 };
 
 function clearDeviceCode() {
   clearTimeout(deviceCodeTimer);
@@ -61,13 +63,21 @@ function updateControls() {
   $("scan-button").disabled = scanning ? scanCancelling : busy || !connected;
   $("filter").disabled = busy || !scanned;
   for (const id of ["file-kind", "extension", "min-size", "sort", "quick-filter"]) $(id).disabled = busy || !scanned;
+  $("min-size-slider").disabled = busy || !scanned || Number($("min-size-slider").max) === 0;
+  for (const button of $("pie-legend").querySelectorAll(".legend-row")) {
+    button.disabled = busy || !scanned;
+    button.setAttribute("aria-pressed", String(button.dataset.category === $("file-kind").value));
+  }
+  for (const segment of $("storage-pie").querySelectorAll(".pie-segment")) {
+    segment.classList.toggle("pie-active", segment.dataset.category === $("file-kind").value);
+  }
   $("save-scan").disabled = busy || !scanned;
   $("load-scan").disabled = busy || !connected;
   $("save-report").disabled = busy;
   $("clear-selection").disabled = busy || !selected.size;
   $("confirmation").disabled = busy || !scanned || !selected.size;
-  $("delete-button").disabled = busy || !scanned || !selected.size || $("confirmation").value !== "DELETE";
-  $("select-visible").disabled = busy || !scanned || !visibleVideos().length;
+  $("delete-button").disabled = busy || !scanned || !selected.size || $("confirmation").value !== "DELETE" || $("min-size").hasAttribute("aria-invalid");
+  $("select-visible").disabled = busy || !scanned || !visibleVideos().length || $("min-size").hasAttribute("aria-invalid");
 }
 
 function visibleVideos() {
@@ -77,9 +87,9 @@ function visibleVideos() {
   oldCutoff.setFullYear(oldCutoff.getFullYear() - 1);
   const result = videos.filter((video) =>
     video.path.toLocaleLowerCase().includes(query) &&
-    ($("file-kind").value === "all" || video.isVideo) &&
+    ($("file-kind").value === "all" || categoryOf(video) === $("file-kind").value) &&
     (!$("extension").value || extensionOf(video) === $("extension").value) &&
-    video.bytes >= Number($("min-size").value) &&
+    video.bytes >= minimumBytes &&
     (quick !== "old" || (video.modifiedAt && Date.parse(video.modifiedAt) < oldCutoff.getTime())) &&
     (quick !== "photos" || photoExtensions.has(extensionOf(video))) &&
     (quick !== "documents" || documentExtensions.has(extensionOf(video))) &&
@@ -135,6 +145,11 @@ function extensionOf(file) {
   return dot > 0 && dot < name.length - 1 ? name.slice(dot).toLowerCase() : "(none)";
 }
 
+function categoryOf(file, extension = extensionOf(file)) {
+  return file.isVideo ? "videos" : photoExtensions.has(extension) ? "photos" :
+    documentExtensions.has(extension) ? "documents" : "other";
+}
+
 function element(tag, className, text) {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -175,16 +190,21 @@ function renderDetailedDashboard(groups, extensions, total, percentage) {
     if (!total || !group.bytes) continue;
     const share = Number(group.bytes * 100000000n / total) / 1000000;
     const segment = circle();
-    segment.setAttribute("class", classes[index]);
+    segment.setAttribute("class", `${classes[index]} pie-segment`);
+    segment.setAttribute("data-category", group.key);
     segment.setAttribute("stroke-dasharray", `${share} ${100 - share}`);
     segment.setAttribute("stroke-dashoffset", String(-offset));
+    segment.addEventListener("click", () => selectChartCategory(group.key));
     segments.push(segment);
     offset += share;
   }
   $("storage-pie").replaceChildren(...segments);
   $("pie-empty").hidden = total !== 0n;
   $("pie-legend").replaceChildren(...groups.map((group, index) => {
-    const row = element("div", "legend-row");
+    const row = element("button", "legend-row");
+    row.type = "button";
+    row.dataset.category = group.key;
+    row.addEventListener("click", () => selectChartCategory(group.key));
     const marker = element("span", `legend-marker ${classes[index]}`);
     marker.setAttribute("aria-hidden", "true");
     const count = `${group.count} ${group.count === 1 ? "file" : "files"}`;
@@ -214,10 +234,10 @@ function renderDashboard() {
   }
   if (dashboardFiles === videos) return;
   const groups = [
-    { name: "Videos", bytes: 0n, count: 0 },
-    { name: "Photos", bytes: 0n, count: 0 },
-    { name: "Documents", bytes: 0n, count: 0 },
-    { name: "Other", bytes: 0n, count: 0 },
+    { key: "videos", name: "Videos", bytes: 0n, count: 0 },
+    { key: "photos", name: "Photos", bytes: 0n, count: 0 },
+    { key: "documents", name: "Documents", bytes: 0n, count: 0 },
+    { key: "other", name: "Other", bytes: 0n, count: 0 },
   ];
   const largest = [];
   const extensions = new Map();
@@ -227,8 +247,7 @@ function renderDashboard() {
     extensionData.bytes += BigInt(file.bytes);
     extensionData.count += 1;
     extensions.set(extension, extensionData);
-    const group = file.isVideo ? groups[0] : photoExtensions.has(extension) ? groups[1] :
-      documentExtensions.has(extension) ? groups[2] : groups[3];
+    const group = groups[categoryIndex[categoryOf(file, extension)]];
     group.bytes += BigInt(file.bytes);
     group.count += 1;
     largest.push(file);
@@ -332,6 +351,10 @@ function render() {
   list.replaceChildren();
   const fragment = document.createDocumentFragment();
   const largest = videos.reduce((max, file) => Math.max(max, file.bytes), 0);
+  $("min-size-slider").max = String(largest);
+  $("min-size-slider").value = String(Math.min(minimumBytes, largest));
+  $("min-size-slider").setAttribute("aria-valuetext", formatSize(Math.min(minimumBytes, largest)));
+  $("min-size-range").textContent = `0 B – ${formatSize(largest)}`;
   for (const video of visible) {
     const row = document.createElement("tr");
     row.classList.toggle("selected", selected.has(video.id));
@@ -598,13 +621,70 @@ function filtersChanged() {
   $("confirmation").value = "";
   render();
 }
+
+function resetMinimumSize() {
+  minimumBytes = 0;
+  $("min-size").value = "0";
+  $("min-size").removeAttribute("aria-invalid");
+  $("min-size-feedback").textContent = "";
+}
+
+function minimumSizeChanged() {
+  const mib = $("min-size").valueAsNumber;
+  const bytes = Math.ceil(mib * 1024 * 1024);
+  if (!Number.isFinite(mib) || mib < 0 || !Number.isSafeInteger(bytes)) {
+    $("min-size").setAttribute("aria-invalid", "true");
+    $("min-size-feedback").textContent = "Enter a valid, non-negative size in MiB. The previous filter remains active.";
+  } else {
+    minimumBytes = bytes;
+    $("min-size").removeAttribute("aria-invalid");
+    $("min-size-feedback").textContent = "";
+  }
+  filtersChanged();
+}
+
+function applyStorageCategory() {
+  if ($("file-kind").value !== "all") {
+    $("filter").value = "";
+    $("quick-filter").value = "all";
+    $("extension").value = "";
+    resetMinimumSize();
+  }
+  filtersChanged();
+}
+
+function selectChartCategory(category) {
+  if (busy || !scanned) return;
+  $("file-kind").value = $("file-kind").value === category ? "all" : category;
+  applyStorageCategory();
+}
+
 $("filter").addEventListener("input", filtersChanged);
-for (const id of ["file-kind", "extension", "min-size", "sort"]) $(id).addEventListener("change", filtersChanged);
+for (const id of ["file-kind", "extension", "sort"]) $(id).addEventListener("change", filtersChanged);
+for (const event of ["input", "change"]) $("min-size").addEventListener(event, minimumSizeChanged);
+function sizeSliderChanged() {
+  minimumBytes = Number($("min-size-slider").value);
+  $("min-size").value = String(minimumBytes / (1024 * 1024));
+  $("min-size").removeAttribute("aria-invalid");
+  $("min-size-feedback").textContent = "";
+  filtersChanged();
+}
+$("min-size-slider").addEventListener("input", sizeSliderChanged);
+$("min-size-slider").addEventListener("keydown", (event) => {
+  const direction = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[event.key];
+  if (!direction) return;
+  event.preventDefault();
+  const slider = $("min-size-slider");
+  const maximum = Number(slider.max);
+  const step = Math.max(1, Math.ceil(maximum / 100));
+  slider.value = String(Math.max(0, Math.min(maximum, Number(slider.value) + direction * step)));
+  sizeSliderChanged();
+});
 $("quick-filter").addEventListener("change", () => {
   if ($("quick-filter").value !== "all") {
     $("file-kind").value = "all";
     $("extension").value = "";
-    $("min-size").value = "0";
+    resetMinimumSize();
     if ($("quick-filter").value === "largest") $("sort").value = "largest";
   }
   filtersChanged();
