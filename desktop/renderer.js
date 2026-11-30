@@ -152,12 +152,59 @@ function chartRow(label, value, percentage) {
   return row;
 }
 
+function renderDetailedDashboard(groups, extensions, total, percentage) {
+  const ns = "http://www.w3.org/2000/svg";
+  const classes = ["pie-video", "pie-photo", "pie-document", "pie-other"];
+  const circle = () => {
+    const node = document.createElementNS(ns, "circle");
+    for (const [name, value] of Object.entries({ cx: "50", cy: "50", r: "40", fill: "none", "stroke-width": "14", pathLength: "100" })) {
+      node.setAttribute(name, value);
+    }
+    return node;
+  };
+  const background = circle();
+  background.setAttribute("stroke", "var(--stroke)");
+  const segments = [background];
+  let offset = 0;
+  for (const [index, group] of groups.entries()) {
+    if (!total || !group.bytes) continue;
+    const share = Number(group.bytes * 100000000n / total) / 1000000;
+    const segment = circle();
+    segment.setAttribute("class", classes[index]);
+    segment.setAttribute("stroke-dasharray", `${share} ${100 - share}`);
+    segment.setAttribute("stroke-dashoffset", String(-offset));
+    segments.push(segment);
+    offset += share;
+  }
+  $("storage-pie").replaceChildren(...segments);
+  $("pie-empty").hidden = total !== 0n;
+  $("pie-legend").replaceChildren(...groups.map((group, index) => {
+    const row = element("div", "legend-row");
+    const marker = element("span", `legend-marker ${classes[index]}`);
+    marker.setAttribute("aria-hidden", "true");
+    const count = `${group.count} ${group.count === 1 ? "file" : "files"}`;
+    row.append(marker, element("span", "legend-text", `${group.name}: ${formatSize(group.bytes)} · ${count} · ${percentage(group.bytes, total)}%`));
+    return row;
+  }));
+  const top = [...extensions.entries()].sort(([nameA, a], [nameB, b]) =>
+    a.bytes === b.bytes ? nameA.localeCompare(nameB) : a.bytes > b.bytes ? -1 : 1).slice(0, 5);
+  $("extension-chart").replaceChildren(...(top.length ? top.map(([name, data]) => {
+    const share = percentage(data.bytes, total);
+    const count = `${data.count} ${data.count === 1 ? "file" : "files"}`;
+    return chartRow(name, `${formatSize(data.bytes)} · ${count} · ${share}%`, share);
+  }) : [element("p", "caption", "No files in this scan.")]));
+}
+
 function renderDashboard() {
   $("scan-dashboard").hidden = !scanned;
   if (!scanned) {
     dashboardFiles = null;
     $("category-chart").replaceChildren();
     $("largest-chart").replaceChildren();
+    $("detailed-dashboard").open = false;
+    $("storage-pie").replaceChildren();
+    $("pie-legend").replaceChildren();
+    $("extension-chart").replaceChildren();
     return;
   }
   if (dashboardFiles === videos) return;
@@ -168,8 +215,13 @@ function renderDashboard() {
     { name: "Other", bytes: 0n, count: 0 },
   ];
   const largest = [];
+  const extensions = new Map();
   for (const file of videos) {
     const extension = extensionOf(file);
+    const extensionData = extensions.get(extension) || { bytes: 0n, count: 0 };
+    extensionData.bytes += BigInt(file.bytes);
+    extensionData.count += 1;
+    extensions.set(extension, extensionData);
     const group = file.isVideo ? groups[0] : photoExtensions.has(extension) ? groups[1] :
       documentExtensions.has(extension) ? groups[2] : groups[3];
     group.bytes += BigInt(file.bytes);
@@ -188,6 +240,7 @@ function renderDashboard() {
   $("largest-chart").replaceChildren(...(largest.length
     ? largest.map((file) => chartRow(file.path, formatSize(file.bytes), percentage(BigInt(file.bytes), maximum)))
     : [element("p", "caption", "No files in this scan.")]));
+  renderDetailedDashboard(groups, extensions, total, percentage);
   dashboardFiles = videos;
 }
 

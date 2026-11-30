@@ -56,6 +56,15 @@ test("dashboard summarizes all scanned files, ignores filters, and tracks deleti
     await settle();
     assert.equal(element("scan-dashboard").hidden, false);
     assert.equal(element("scan-dashboard").open, true);
+    assert.equal(element("detailed-dashboard").open, false);
+    element("detailed-dashboard").querySelector("summary").click();
+    assert.equal(element("detailed-dashboard").open, true);
+    assert.deepEqual([...document.querySelectorAll("#storage-pie circle")].slice(1).map((circle) => circle.getAttribute("stroke-dasharray")),
+      ["40 60", "30 70", "20 80", "10 90"]);
+    assert.deepEqual([...document.querySelectorAll("#storage-pie circle")].slice(1).map((circle) => circle.getAttribute("stroke-dashoffset")),
+      ["0", "-40", "-70", "-90"]);
+    assert.match(element("pie-legend").textContent, /Videos: 400 B · 1 file · 40%/);
+    assert.equal(document.querySelector("#extension-chart .chart-row").textContent, ".jpg700 B · 2 files · 70%");
     const categoryRows = () => [...document.querySelectorAll("#category-chart .chart-row")];
     assert.deepEqual(categoryRows().map((row) => row.textContent), [
       "Videos400 B · 1 file · 40%", "Photos300 B · 1 file · 30%",
@@ -67,12 +76,19 @@ test("dashboard summarizes all scanned files, ignores filters, and tracks deleti
     element("filter").value = "video";
     element("filter").dispatchEvent(new dom.window.Event("input"));
     assert.equal(categoryRows()[1].textContent, "Photos300 B · 1 file · 30%");
+    assert.equal(document.querySelector("#extension-chart .chart-row").textContent, ".jpg700 B · 2 files · 70%");
     emitProgress({ type: "deletion", data: { phase: "deleted", completed: 1, total: 1, id: "v", path: "/video.jpg" } });
     assert.equal(categoryRows()[0].textContent, "Videos0 B · 0 files · 0%");
     assert.equal(document.querySelector("#largest-chart .chart-name").textContent, "/photo.JPG");
+    assert.match(element("pie-legend").textContent, /Videos: 0 B · 0 files · 0%/);
+    assert.equal(document.querySelectorAll("#storage-pie circle").length, 4);
+    assert.equal(document.querySelector("#extension-chart .chart-row").textContent, ".jpg300 B · 1 file · 50%");
     element("signin-form").dispatchEvent(new dom.window.Event("submit", { cancelable: true }));
     assert.equal(element("scan-dashboard").hidden, true);
     assert.equal(element("category-chart").textContent, "");
+    assert.equal(element("detailed-dashboard").open, false);
+    assert.equal(element("pie-legend").textContent, "");
+    assert.equal(element("extension-chart").textContent, "");
     await settle();
   } finally {
     dom.window.close();
@@ -94,10 +110,14 @@ test("dashboard handles saved, empty and zero-byte scans and clears when a scan 
     assert.equal(element("scan-dashboard").hidden, false);
     assert.match(element("category-chart").textContent, /Documents0 B · 1 file · 0%/);
     assert.equal(document.querySelector("#largest-chart .chart-fill").style.width, "0%");
+    assert.equal(element("pie-empty").hidden, false);
+    assert.equal(document.querySelectorAll("#storage-pie circle").length, 1);
+    assert.match(element("extension-chart").textContent, /\.txt0 B · 1 file · 0%/);
     dom.window.cleaner.loadScan = async () => ({ files: [], createdAt: "2020-01-01T00:00:00Z" });
     element("load-scan").click();
     await settle();
     assert.match(element("largest-chart").textContent, /No files in this scan/);
+    assert.match(element("extension-chart").textContent, /No files in this scan/);
     dom.window.cleaner.scan = () => new Promise((_resolve, reject) => { rejectScan = reject; });
     dom.window.cleaner.cancelScan = async () => { rejectScan(new Error("Scan cancelled.")); };
     element("scan-button").click();
@@ -105,6 +125,31 @@ test("dashboard handles saved, empty and zero-byte scans and clears when a scan 
     element("scan-button").click();
     await settle();
     assert.equal(element("scan-dashboard").hidden, true);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test("detailed dashboard ranks five extensions by total size and groups files without extensions", async () => {
+  const { dom, document } = setup();
+  const element = (id) => document.getElementById(id);
+  try {
+    dom.window.cleaner.scan = async () => [
+      { id: "1", path: "/first.MP4", bytes: 80, isVideo: true },
+      { id: "2", path: "/second.mp4", bytes: 30, isVideo: true },
+      { id: "3", path: "/no-extension", bytes: 100, isVideo: false },
+      { id: "4", path: "/file.txt", bytes: 90, isVideo: false },
+      { id: "5", path: "/file.jpg", bytes: 80, isVideo: false },
+      { id: "6", path: "/file.pdf", bytes: 70, isVideo: false },
+      { id: "7", path: "/file.zip", bytes: 60, isVideo: false },
+    ];
+    element("signin-form").dispatchEvent(new dom.window.Event("submit", { cancelable: true }));
+    await settle();
+    element("scan-button").click();
+    await settle();
+    assert.deepEqual([...document.querySelectorAll("#extension-chart .chart-name")].map((node) => node.textContent),
+      [".mp4", "(none)", ".txt", ".jpg", ".pdf"]);
+    assert.match(document.querySelector("#extension-chart .chart-row").textContent, /\.mp4110 B · 2 files/);
   } finally {
     dom.window.close();
   }

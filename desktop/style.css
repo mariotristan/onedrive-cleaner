@@ -132,6 +132,27 @@ progress:indeterminate::-webkit-progress-value { background: transparent; }
 .chart-value { flex: none; color: var(--text-2); font-variant-numeric: tabular-nums; }
 .chart-track { display: block; height: 5px; margin-top: 3px; border-radius: 3px; background: var(--subtle); overflow: hidden; }
 .chart-fill { display: block; height: 100%; background: var(--accent); border-radius: inherit; }
+.detailed-dashboard { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--stroke); }
+.detailed-dashboard > .caption { margin-top: 8px; }
+.detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; margin-top: 12px; }
+.detail-grid section { min-width: 0; }
+.detail-grid h3 { margin: 0 0 6px; font-size: 13px; }
+.pie-layout { display: flex; align-items: center; gap: 16px; }
+.storage-pie { flex: 0 0 120px; width: 120px; height: 120px; transform: rotate(-90deg); }
+.pie-legend { flex: 1; min-width: 0; }
+.legend-row { display: flex; align-items: center; gap: 8px; margin: 5px 0; font-size: 12px; }
+.legend-marker { width: 10px; height: 10px; flex: none; border-radius: 2px; background: currentColor; }
+.legend-text { flex: 1; color: var(--text); }
+.pie-video { color: #0078d4; stroke: #0078d4; }
+.pie-photo { color: #16835d; stroke: #16835d; }
+.pie-document { color: #b56008; stroke: #b56008; }
+.pie-other { color: #9854bb; stroke: #9854bb; }
+@media (prefers-color-scheme: dark) {
+  .pie-video { color: #60cdff; stroke: #60cdff; }
+  .pie-photo { color: #62d6a5; stroke: #62d6a5; }
+  .pie-document { color: #ffba68; stroke: #ffba68; }
+  .pie-other { color: #cf9cec; stroke: #cf9cec; }
+}
 table { border-collapse: separate; border-spacing: 0; width: 100%; font-size: 14px; table-layout: fixed; }
 th { position: sticky; top: 0; z-index: 1; background: var(--layer); color: var(--text-2); font-size: 12px; font-weight: 600; text-align: left; height: 36px; padding: 0 12px; border-bottom: 1px solid var(--stroke); }
 td { padding: 6px 12px; border-bottom: 1px solid var(--stroke); vertical-align: middle; }
@@ -189,7 +210,7 @@ summary { cursor: pointer; color: var(--accent-text); font-weight: 600; width: m
   .delete-controls div { justify-content: flex-end; }
 }
 @media (max-width: 650px) {
-  .dashboard-grid { grid-template-columns: 1fr; }
+  .dashboard-grid, .detail-grid { grid-template-columns: 1fr; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .button, tbody tr { transition: background-color .083s linear; }

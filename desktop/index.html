@@ -120,6 +120,25 @@
               <div id="largest-chart"></div>
             </section>
           </div>
+          <details id="detailed-dashboard" class="detailed-dashboard">
+            <summary>Detailed dashboard</summary>
+            <p class="caption">All scanned files, regardless of filters. Sizes do not guarantee quota recovery.</p>
+            <div class="detail-grid">
+              <section aria-labelledby="pie-title">
+                <h3 id="pie-title">Storage distribution</h3>
+                <div class="pie-layout">
+                  <svg id="storage-pie" class="storage-pie" viewBox="0 0 100 100" aria-hidden="true"></svg>
+                  <div id="pie-legend" class="pie-legend"></div>
+                </div>
+                <p id="pie-empty" class="caption" hidden>No file size to chart.</p>
+              </section>
+              <section aria-labelledby="extensions-title">
+                <h3 id="extensions-title">Largest file extensions</h3>
+                <p class="caption">Up to five extensions, ranked by total file size.</p>
+                <div id="extension-chart"></div>
+              </section>
+            </div>
+          </details>
         </details>
         <table>
           <thead><tr>
