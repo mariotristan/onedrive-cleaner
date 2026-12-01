@@ -51,6 +51,9 @@ p { color: var(--text-2); }
 .signin-form, .field { display: flex; flex-direction: column; gap: 8px; }
 .remember-id { display: flex; align-items: center; gap: 8px; color: var(--text); }
 #remember-feedback { color: var(--critical); overflow-wrap: anywhere; }
+#google-photos-feedback { color: var(--critical); overflow-wrap: anywhere; }
+#google-photos-status { color: var(--success); }
+#google-client-id { font-family: Consolas, "Cascadia Mono", monospace; font-size: 12px; letter-spacing: -.03em; }
 .pane .size-slider { width: 100%; height: 20px; padding: 0; border: 0; background: transparent; accent-color: var(--accent); }
 .size-feedback { color: var(--critical); }
 label, .field { font-size: 12px; line-height: 16px; color: var(--text-2); }
@@ -64,6 +67,12 @@ label, .field { font-size: 12px; line-height: 16px; color: var(--text-2); }
 .device-panel { background: var(--selected); border-radius: 4px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
 .device-panel p { color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; line-height: 16px; }
 .device-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.connection-wizard-summary { display: flex; flex-direction: column; gap: 4px; width: 100%; }
+.connection-wizard-summary strong { font-size: 14px; }
+.wizard-step { display: flex; flex-direction: column; gap: 8px; }
+.wizard-step-title { color: var(--text); font-weight: 600; }
+.wizard-actions { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 4px; }
+.destination-fields { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
 .setup-help summary { width: auto; }
 .setup-instructions { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 8px; font-size: 12px; line-height: 18px; }
 .setup-instructions ol { margin: 0; padding-left: 20px; }
@@ -160,6 +169,18 @@ progress:indeterminate::-webkit-progress-value { background: transparent; }
 .preview-panel { padding: 16px; }
 .preview-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .preview-panel video { display: block; width: 100%; max-height: 360px; background: #000; }
+.transfer-review { margin: 16px; padding: 16px; border: 1px solid var(--stroke); border-radius: 8px; background: var(--card); }
+.transfer-review h2 { font-size: 16px; margin-bottom: 6px; }
+.transfer-review > p + p { margin-top: 6px; }
+.transfer-review-list { max-height: 160px; overflow: auto; overflow-wrap: anywhere; margin-top: 8px; }
+.transfer-review-list div { padding: 3px 0; border-bottom: 1px solid var(--stroke); }
+.transfer-review-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+.transfer-report { flex: none; padding: 8px 16px; border-top: 1px solid var(--stroke); }
+#transfer-report-list { max-height: 140px; overflow: auto; overflow-wrap: anywhere; margin: 6px 0; }
+#transfer-report-list div { padding: 3px 0; }
+.transfer-success { color: var(--success); }
+.transfer-failure { color: var(--critical); }
+.transfer-skip { color: var(--caution); }
 .detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; margin-top: 12px; }
 .detail-grid section { min-width: 0; }
 .detail-grid h3 { margin: 0 0 6px; font-size: 13px; }
@@ -214,8 +235,12 @@ tr.is-video .size-fill { background: var(--bar-video); }
 .empty span { color: var(--text-2); }
 
 /* Sticky selection / destructive action bar */
-.actionbar { flex: none; display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; padding: 12px 16px; background: var(--card); border-top: 1px solid var(--stroke); box-shadow: 0 -2px 6px #0000000d; }
+.actionbar { flex: none; display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding: 12px 16px; background: var(--card); border-top: 1px solid var(--stroke); box-shadow: 0 -2px 6px #0000000d; }
 .selection-summary { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.action-controls { flex: 1 1 520px; min-width: 0; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: flex-start; gap: 16px; }
+.transfer-controls { flex: 1 1 220px; max-width: 300px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.transfer-controls label { font-weight: 600; color: var(--accent-text); }
+.transfer-controls .button { max-width: 100%; white-space: normal; }
 .selection-totals { display: flex; align-items: baseline; gap: 6px; color: var(--text-2); }
 .selection-totals strong { color: var(--text); font-size: 16px; font-variant-numeric: tabular-nums; }
 .warning-text { color: var(--caution); background: var(--caution-bg); font-size: 12px; line-height: 16px; font-weight: 600; padding: 4px 8px; border-radius: 4px; align-self: flex-start; }
@@ -224,10 +249,10 @@ details { font-size: 12px; }
 summary { cursor: pointer; color: var(--accent-text); font-weight: 600; width: max-content; }
 #selected-list { max-height: 96px; overflow: auto; margin-top: 4px; overflow-wrap: anywhere; color: var(--text-2); }
 #selected-list div { padding: 2px 0; }
-.delete-controls { flex: none; display: flex; flex-direction: column; gap: 6px; }
+.delete-controls { flex: 1 1 260px; max-width: 340px; display: flex; flex-direction: column; gap: 6px; }
 .delete-controls label { font-weight: 600; color: var(--critical); }
 .delete-controls div { display: flex; gap: 8px; }
-.delete-controls input { width: 112px; font-family: Consolas, "Cascadia Mono", monospace; letter-spacing: .08em; }
+.delete-controls input { flex: 1; width: 112px; font-family: Consolas, "Cascadia Mono", monospace; letter-spacing: .08em; }
 .deletion-report { flex: none; padding: 8px 16px; border-top: 1px solid var(--stroke); }
 #report-list { max-height: 110px; overflow: auto; overflow-wrap: anywhere; margin: 6px 0; }
 #report-list div { padding: 2px 0; }
@@ -239,6 +264,8 @@ summary { cursor: pointer; color: var(--accent-text); font-weight: 600; width: m
   .pane-note { grid-column: 1 / -1; }
   .content { min-height: 560px; border-right: 1px solid var(--stroke); margin: 0 12px 12px; border-radius: 8px; }
   .actionbar { flex-direction: column; align-items: stretch; }
+  .action-controls { flex: none; width: 100%; justify-content: flex-end; }
+  .transfer-controls, .delete-controls { flex: 1 1 240px; max-width: none; }
   .delete-controls div { justify-content: flex-end; }
 }
 @media (max-width: 650px) {

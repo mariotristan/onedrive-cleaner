@@ -6,6 +6,8 @@ const { createIcon } = require("./icon");
 const { createScanPowerGuard } = require("./scan-power");
 const { writeJson, writeScan, readScan } = require("./scan-file");
 const { loadClientId, saveClientId, clearClientId } = require("./client-id-store");
+const { googleClientIdFromEnvironment, loadGoogleClientId, saveGoogleClientId, clearGoogleClientId } = require("./google-client-id-store");
+const { GooglePhotosClient } = require("./google-photos");
 const { loadProtection, saveProtection } = require("./protection-store");
 const { loadHistory, recordHistory, clearHistory } = require("./history-store");
 const { createPreviewStream } = require("./preview-stream");
@@ -35,6 +37,9 @@ const service = new CleanerService({
     record: (driveId, entry) => recordHistory(app.getPath("userData"), driveId, entry),
     clear: (driveId) => clearHistory(app.getPath("userData"), driveId),
   },
+  createPhotosClient: (clientId) => new GooglePhotosClient(clientId, {
+    openExternal: (url) => shell.openExternal(url),
+  }),
   emit: (type, data) => {
     if (window && !window.isDestroyed()) window.webContents.send("progress", { type, data });
   },
@@ -129,10 +134,24 @@ ipcMain.handle("save-report", async () => {
 ipcMain.handle("open-signin", () => shell.openExternal(service.verificationUri()));
 ipcMain.handle("open-app-registrations", () => shell.openExternal("https://go.microsoft.com/fwlink/?linkid=2083908"));
 ipcMain.handle("copy-signin-code", () => clipboard.writeText(service.deviceCode()));
+ipcMain.handle("google-client-id-from-environment", () => googleClientIdFromEnvironment());
+ipcMain.handle("load-google-client-id", () => loadGoogleClientId(app.getPath("userData")));
+ipcMain.handle("save-google-client-id", (_event, clientId) => saveGoogleClientId(app.getPath("userData"), clientId));
+ipcMain.handle("clear-google-client-id", () => clearGoogleClientId(app.getPath("userData")));
+ipcMain.handle("connect-google-photos", (_event, clientId) => service.connectGooglePhotos(clientId));
+ipcMain.handle("cancel-google-photos-signin", () => service.cancelGooglePhotosSignIn());
+ipcMain.handle("disconnect-google-photos", () => service.disconnectGooglePhotos());
+ipcMain.handle("preview-transfer", (_event, ids, destination) => service.previewTransfer(ids, destination));
+ipcMain.handle("transfer", (_event, ids, destination) => service.transfer(ids, destination));
+ipcMain.handle("retry-transfer", () => service.retryTransfer());
+ipcMain.handle("cancel-transfer", () => service.cancelTransfer());
+ipcMain.handle("open-google-cloud-console", () => shell.openExternal("https://console.cloud.google.com/apis/credentials"));
 
 app.on("before-quit", () => {
   closePreview();
   service.cancelScan();
+  service.cancelGooglePhotosSignIn();
+  service.cancelTransfer();
   scanPower.stop();
 });
 app.on("window-all-closed", () => app.quit());

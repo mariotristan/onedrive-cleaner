@@ -17,6 +17,17 @@ function setup(overrides = {}) {
     loadClientId: async () => null,
     saveClientId: async () => {},
     clearClientId: async () => {},
+    loadGoogleClientId: async () => null,
+    googleClientIdFromEnvironment: async () => null,
+    saveGoogleClientId: async () => {},
+    clearGoogleClientId: async () => {},
+    connectGooglePhotos: async () => {},
+    disconnectGooglePhotos: async () => {},
+    openGoogleCloudConsole: async () => {},
+    previewTransfer: async (ids, destination) => ({ ids, destination, files: [], skipped: [] }),
+    transfer: async () => ({ uploaded: [], skipped: [], failed: [] }),
+    retryTransfer: async () => ({ uploaded: [], skipped: [], failed: [] }),
+    cancelTransfer: async () => {},
     protection: async () => ({ available: [], protected: [] }),
     history: async () => ({ entries: [], error: null }),
     openSignIn: async () => {},
@@ -137,6 +148,141 @@ test("video preview opens in app and closes without selecting the file", async (
     assert.equal(closed, 1);
     assert.equal(document.getElementById("preview-panel").hidden, true);
     assert.equal(document.querySelector("#preview-player video"), null);
+  } finally { dom.window.close(); }
+});
+
+test("cloud connection wizard navigates, skips and can be reopened", async () => {
+  const { dom, document } = setup();
+  const wizard = document.getElementById("connection-wizard");
+  try {
+    await settle();
+    assert.equal(wizard.open, true);
+    assert.equal(document.getElementById("connection-step-onedrive").hidden, false);
+    assert.equal(document.getElementById("connection-step-google").hidden, true);
+    document.getElementById("connection-next").click();
+    assert.equal(document.getElementById("connection-step-onedrive").hidden, true);
+    assert.equal(document.getElementById("connection-step-google").hidden, false);
+    assert.equal(document.activeElement, document.getElementById("connection-step-google"));
+    document.getElementById("connection-back").click();
+    assert.equal(document.getElementById("connection-step-onedrive").hidden, false);
+    assert.equal(document.activeElement, document.getElementById("connection-step-onedrive"));
+    document.getElementById("connection-skip").click();
+    assert.equal(wizard.open, false);
+    assert.equal(document.activeElement, wizard.querySelector("summary"));
+    wizard.querySelector("summary").click();
+    assert.equal(wizard.open, true);
+    assert.equal(document.getElementById("signin-form").hidden, false);
+  } finally { dom.window.close(); }
+});
+
+test("selection actions distinguish Google Photos copies from OneDrive deletion", async () => {
+  const { dom, document } = setup();
+  try {
+    await settle();
+    assert.equal(document.getElementById("review-transfer").textContent, "Review copy");
+    assert.equal(document.getElementById("delete-button").textContent, "Review OneDrive deletion");
+    assert.match(document.getElementById("copy-description").textContent, /Connect Google Photos from Cloud connections/);
+    assert.match(document.querySelector(".delete-controls").textContent, /recycle bin/);
+    assert.match(document.querySelector(".selection-totals").textContent, /selected size/);
+  } finally { dom.window.close(); }
+});
+
+test("Google Photos transfer requires review and explicit start, and reports verification limits", async () => {
+  const calls = [];
+  let finishTransfer;
+  const report = {
+    createdAt: "2026-01-01T00:00:00.000Z",
+    destination: { type: "album", title: "Vacation" },
+    uploaded: [{ id: "one", path: "/one.mp4", verification: "provider-accepted" }],
+    skipped: [{ id: "two", path: "/two.mov", reason: "Unsupported file type." }],
+    failed: [],
+  };
+  const { dom, document } = setup({
+    connectGooglePhotos: async (id) => calls.push(["connectGoogle", id]),
+    previewTransfer: async (ids, destination) => {
+      calls.push(["preview", [...ids], destination]);
+      return {
+        ids,
+        destination,
+        files: [{ id: "one", path: "/one.mp4", bytes: 1024, mimeType: "video/mp4" }],
+        skipped: [{ id: "two", path: "/two.mov", reason: "Unsupported file type." }],
+      };
+    },
+    transfer: async (ids, destination) => {
+      calls.push(["transfer", ids, destination]);
+      return new Promise((resolve) => { finishTransfer = () => resolve(report); });
+    },
+    cancelTransfer: async () => calls.push(["cancelTransfer"]),
+    delete: async () => calls.push(["delete"]),
+  });
+  try {
+    await settle();
+    document.getElementById("connection-next").click();
+    document.getElementById("google-client-id").value = "123456789-test.apps.googleusercontent.com";
+    document.getElementById("google-photos-button").click();
+    await settle();
+    assert.match(document.getElementById("copy-description").textContent, /OneDrive originals stay unchanged/);
+    document.getElementById("signin-form").dispatchEvent(new dom.window.Event("submit", { cancelable: true }));
+    await settle();
+    document.getElementById("scan-button").click();
+    await settle();
+    document.querySelectorAll('#video-list input[type="checkbox"]')[0].click();
+    document.querySelectorAll('#video-list input[type="checkbox"]')[1].click();
+    document.getElementById("photos-destination").value = "album";
+    document.getElementById("photos-destination").dispatchEvent(new dom.window.Event("change"));
+    document.getElementById("photos-album-title").value = "Vacation";
+    document.getElementById("review-transfer").click();
+    await settle();
+    assert.equal(document.getElementById("transfer-review").hidden, false);
+    assert.match(document.getElementById("transfer-review-files").textContent, /\/one\.mp4/);
+    assert.match(document.getElementById("transfer-review-skipped").textContent, /\/two\.mov/);
+    assert.equal(calls.some(([kind]) => kind === "transfer"), false);
+    document.getElementById("start-transfer").click();
+    await settle();
+    assert.equal(calls.some(([kind]) => kind === "transfer"), true);
+    assert.equal(document.getElementById("cancel-transfer").hidden, false);
+    document.getElementById("cancel-transfer").click();
+    await settle();
+    assert.equal(calls.some(([kind]) => kind === "cancelTransfer"), true);
+    finishTransfer();
+    await settle();
+    assert.match(document.getElementById("transfer-report-list").textContent, /not checksum-verified/);
+    assert.equal(calls.some(([kind]) => kind === "delete"), false);
+  } finally { dom.window.close(); }
+});
+
+test("Google Photos environment client ID prefills without saving or connecting", async () => {
+  const clientId = "123456789-test.apps.googleusercontent.com";
+  let storedIdLoads = 0;
+  let connections = 0;
+  const { dom, document } = setup({
+    googleClientIdFromEnvironment: async () => clientId,
+    loadGoogleClientId: async () => { storedIdLoads += 1; return null; },
+    connectGooglePhotos: async () => { connections += 1; },
+  });
+  try {
+    await settle();
+    assert.equal(document.getElementById("google-client-id").value, clientId);
+    assert.equal(document.getElementById("remember-google-id").checked, false);
+    assert.equal(storedIdLoads, 0);
+    assert.equal(connections, 0);
+    assert.match(document.getElementById("google-photos-feedback").textContent, /No sign-in or transfer starts automatically/);
+  } finally { dom.window.close(); }
+});
+
+test("invalid Google Photos environment client ID is shown without connecting", async () => {
+  let connections = 0;
+  const { dom, document } = setup({
+    googleClientIdFromEnvironment: async () => {
+      throw new Error("GOOGLE_PHOTOS_CLIENT_ID must be a valid Google OAuth desktop client ID.");
+    },
+    connectGooglePhotos: async () => { connections += 1; },
+  });
+  try {
+    await settle();
+    assert.match(document.getElementById("google-photos-feedback").textContent, /valid Google OAuth desktop client ID/);
+    assert.equal(document.getElementById("google-client-id").value, "");
+    assert.equal(connections, 0);
   } finally { dom.window.close(); }
 });
 
@@ -577,6 +723,8 @@ test("copy control displays the current code, reports errors and disables it at 
     dom.window.cleaner.signIn = () => new Promise((_resolve, reject) => { rejectSignIn = reject; });
     dom.window.cleaner.copySignInCode = async () => {};
     element("signin-form").dispatchEvent(new dom.window.Event("submit", { cancelable: true }));
+    assert.equal(element("connection-next").disabled, true);
+    assert.equal(element("connection-skip").disabled, true);
     emitProgress({ type: "signin", data: { message: "Sign in", userCode: "ABC123", expiresAt: Date.now() + 200 } });
     assert.equal(element("device-code").textContent, "ABC123");
     assert.equal(element("copy-code").disabled, false);

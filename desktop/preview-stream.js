@@ -4,10 +4,10 @@ const chunkSize = 8 * 1024 * 1024;
 
 function validateDownloadUrl(value) {
   let url;
-  try { url = new URL(value); } catch { throw new Error("OneDrive returned an invalid preview address."); }
+  try { url = new URL(value); } catch { throw new Error("OneDrive returned an invalid download address."); }
   if (url.protocol !== "https:" || url.username || url.password || url.port || url.hash ||
       !/^(?:[a-z0-9-]+\.)+files\.1drv\.com$/.test(url.hostname)) {
-    throw new Error("OneDrive returned an unsupported preview address. Open the file in OneDrive instead.");
+    throw new Error("OneDrive returned an unsupported preview or transfer address.");
   }
   return url.href;
 }
@@ -74,4 +74,4 @@ function createPreviewStream({ fetchImpl = fetch, onError = () => {} } = {}) {
   return { open, close, handle };
 }
 
-module.exports = { createPreviewStream };
+module.exports = { createPreviewStream, validateDownloadUrl };

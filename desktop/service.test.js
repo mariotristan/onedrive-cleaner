@@ -7,6 +7,9 @@ const { enableSystemCertificates } = require("./system-ca");
 const { createScanPowerGuard } = require("./scan-power");
 const { writeJson, writeScan, readScan } = require("./scan-file");
 const { loadClientId, saveClientId, clearClientId } = require("./client-id-store");
+const {
+  googleClientIdFromEnvironment, loadGoogleClientId, saveGoogleClientId, clearGoogleClientId,
+} = require("./google-client-id-store");
 const { loadProtection, saveProtection } = require("./protection-store");
 const { loadHistory, recordHistory, clearHistory } = require("./history-store");
 const { createPreviewStream } = require("./preview-stream");
@@ -37,6 +40,23 @@ test("remembered app ID is validated, restored, updated and removed", async (t) 
   await assert.rejects(loadClientId(inaccessible));
   await assert.rejects(saveClientId(inaccessible, id));
   await assert.rejects(clearClientId(inaccessible));
+});
+
+test("Google OAuth client ID can be remembered, validated and removed", async (t) => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "cleaner-google-id-"));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const id = "123456789-test.apps.googleusercontent.com";
+  assert.equal(googleClientIdFromEnvironment({}), null);
+  assert.equal(googleClientIdFromEnvironment({ GOOGLE_PHOTOS_CLIENT_ID: ` ${id} ` }), id);
+  assert.throws(() => googleClientIdFromEnvironment({ GOOGLE_PHOTOS_CLIENT_ID: "not-an-id" }), /valid Google OAuth desktop client ID/);
+  assert.equal(await loadGoogleClientId(directory), null);
+  await saveGoogleClientId(directory, id);
+  assert.equal(await loadGoogleClientId(directory), id);
+  await assert.rejects(saveGoogleClientId(directory, "invalid"), /valid Google OAuth client ID/);
+  await fs.writeFile(path.join(directory, "google-client-id.txt"), "invalid");
+  await assert.rejects(loadGoogleClientId(directory), /saved Google OAuth client ID is invalid/);
+  await clearGoogleClientId(directory);
+  assert.equal(await loadGoogleClientId(directory), null);
 });
 
 test("scan and report files round-trip and invalid or oversized scans are rejected", async (t) => {
@@ -121,12 +141,13 @@ test("desktop combines system and existing trusted certificates without disablin
   }
 });
 
-function fixture({ confirm = async () => true, deleteItem = async () => {}, getItem } = {}) {
+function fixture({ confirm = async () => true, deleteItem = async () => {}, getItem, downloadFile } = {}) {
   const events = [];
   const deleted = [];
   const service = new CleanerService({
     emit: (type, data) => events.push({ type, ...data }),
     confirm,
+    downloadFile,
     createClient: (_id, onSignIn) => ({
       signIn: async () => onSignIn("Device code", { verificationUri: "https://www.microsoft.com/link", userCode: "CODE1", expiresAt: Date.now() + 30000 }),
       get: async (url) => {
@@ -145,6 +166,114 @@ function fixture({ confirm = async () => true, deleteItem = async () => {}, getI
   });
   return { service, events, deleted };
 }
+
+function mediaItem(id) {
+  const row = items.find((item) => item.id === id);
+  const mimeType = id === "other" ? "image/jpeg" : id === "one" ? "video/mp4" : "video/quicktime";
+  return {
+    id,
+    name: row.path.split("/").pop(),
+    size: row.bytes,
+    file: { mimeType },
+    eTag: row.eTag,
+    parentReference: { id: row.parentRefId },
+    "@microsoft.graph.downloadUrl": `https://example.files.1drv.com/${id}`,
+  };
+}
+
+function mockPhotosClient({ failOnce = null } = {}) {
+  const calls = { albums: [], uploads: [], creates: [] };
+  const failed = new Set();
+  return {
+    calls,
+    client: {
+      createAlbum: async (title) => { calls.albums.push(title); return "album-one"; },
+      uploadMedia: async (source, { size, mimeType, onProgress }) => {
+        let received = 0;
+        for await (const chunk of source) received += chunk.length;
+        assert.equal(received, size);
+        calls.uploads.push({ size, mimeType });
+        onProgress({ bytesSent: received, totalBytes: size });
+        return `token-${mimeType}-${calls.uploads.length}`;
+      },
+      createMediaItem: async (token, fileName, albumId) => {
+        calls.creates.push({ token, fileName, albumId });
+        if (failOnce && fileName === failOnce && !failed.has(fileName)) {
+          failed.add(fileName);
+          const error = new Error("Google Photos create failed (HTTP 429).");
+          error.status = 429;
+          throw error;
+        }
+        return { id: `google-${fileName}` };
+      },
+      disconnect() {},
+    },
+  };
+}
+
+function transferFixture(options = {}) {
+  return fixture({
+    getItem: mediaItem,
+    downloadFile: async (url) => {
+      const id = new URL(url).pathname.slice(1);
+      const row = items.find((item) => item.id === id);
+      return new Response(Buffer.alloc(row.bytes), {
+        status: 200,
+        headers: { "content-length": String(row.bytes) },
+      });
+    },
+    ...options,
+  });
+}
+
+test("Google Photos transfer uploads media to an app-created album without deleting the source", async () => {
+  const { service, deleted } = transferFixture();
+  await service.signIn(clientId);
+  await service.scan();
+  const photos = mockPhotosClient();
+  service.photosClient = photos.client;
+  const preview = service.previewTransfer(["one", "other"], { type: "album", title: " Trip " });
+  assert.deepEqual(preview.destination, { type: "album", title: "Trip" });
+  const report = await service.transfer(["one", "other"], { type: "album", title: "Trip" });
+  assert.deepEqual(photos.calls.albums, ["Trip"]);
+  assert.deepEqual(photos.calls.creates.map((item) => item.fileName), ["one.mp4", "photo.jpg"]);
+  assert.deepEqual(report.uploaded.map((item) => item.verification), ["provider-accepted", "provider-accepted"]);
+  assert.equal(report.uploaded[0].mediaItemId, "google-one.mp4");
+  assert.equal(deleted.length, 0);
+});
+
+test("Google Photos retry attempts failed files without re-uploading completed items", async () => {
+  const { service, deleted } = transferFixture();
+  await service.signIn(clientId);
+  await service.scan();
+  const photos = mockPhotosClient({ failOnce: "two.mov" });
+  service.photosClient = photos.client;
+  let report = await service.transfer(["one", "two"], { type: "library" });
+  assert.deepEqual(report.uploaded.map((item) => item.path), ["/one.mp4"]);
+  assert.deepEqual(report.failed.map((item) => [item.path, item.retryable]), [["/two.mov", true]]);
+  report = await service.retryTransfer();
+  assert.deepEqual(report.uploaded.map((item) => item.path), ["/one.mp4", "/two.mov"]);
+  assert.deepEqual(photos.calls.creates.map((item) => item.fileName), ["one.mp4", "two.mov", "two.mov"]);
+  assert.deepEqual(report.failed, []);
+  assert.deepEqual(deleted, []);
+});
+
+test("Google Photos selection reports unsupported files and enforces provider size limits", async () => {
+  const { service } = transferFixture();
+  await service.signIn(clientId);
+  await service.scan();
+  service.photosClient = mockPhotosClient().client;
+  service.videos.set("other", { ...service.videos.get("other"), path: "/notes.txt" });
+  service.videos.set("large", {
+    id: "large", path: "/large.jpg", bytes: 200 * 1024 * 1024 + 1,
+    type: "File", eTag: '"large"', parentRefId: "root-id",
+  });
+  const preview = service.previewTransfer(["other", "large"], { type: "library" });
+  assert.deepEqual(preview.files, []);
+  assert.match(preview.skipped[0].reason, /does not support/);
+  assert.match(preview.skipped[1].reason, /200 MB photo limit/);
+  assert.throws(() => service.previewTransfer(["one"], { type: "album", title: "" }), /album title/);
+});
 
 test("local protection and aggregate history are isolated by drive and validate persisted data", async (t) => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "cleaner-private-"));
