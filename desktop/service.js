@@ -1,7 +1,43 @@
 const { GraphClient, scan } = require("../onedrive-sizes");
 const { validClientId } = require("./client-id-store");
+const { GooglePhotosClient, validGoogleClientId } = require("./google-photos");
+const { validateDownloadUrl } = require("./preview-stream");
 
 const graph = "https://graph.microsoft.com/v1.0";
+const googlePhotoExtensions = new Set([".avif", ".bmp", ".gif", ".heic", ".ico", ".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp"]);
+const googleVideoExtensions = new Set([".3g2", ".3gp", ".asf", ".avi", ".divx", ".m2t", ".m2ts", ".m4v", ".mkv", ".mmv", ".mod", ".mov", ".mp4", ".mpg", ".mts", ".tod", ".wmv"]);
+const googlePhotoTypes = {
+  ".avif": "image/avif", ".bmp": "image/bmp", ".gif": "image/gif", ".heic": "image/heic", ".ico": "image/x-icon",
+  ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".tif": "image/tiff", ".tiff": "image/tiff", ".webp": "image/webp",
+  ".3g2": "video/3gpp2", ".3gp": "video/3gpp", ".asf": "video/x-ms-asf", ".avi": "video/x-msvideo",
+  ".divx": "video/divx", ".m2t": "video/mp2t", ".m2ts": "video/mp2t", ".m4v": "video/x-m4v", ".mkv": "video/x-matroska",
+  ".mmv": "video/x-mmvideo", ".mod": "video/mpeg", ".mov": "video/quicktime", ".mp4": "video/mp4",
+  ".mpg": "video/mpeg", ".mts": "video/mp2t", ".tod": "video/mp2t", ".wmv": "video/x-ms-wmv",
+};
+const maxGooglePhotoBytes = 200 * 1024 * 1024;
+const maxGoogleVideoBytes = 20 * 1024 * 1024 * 1024;
+
+function googlePhotosMedia(row) {
+  const fileName = row.path.split("/").pop();
+  const dot = fileName.lastIndexOf(".");
+  const extension = dot > 0 ? fileName.slice(dot).toLowerCase() : "";
+  const isPhoto = googlePhotoExtensions.has(extension);
+  const isVideo = googleVideoExtensions.has(extension);
+  if (!isPhoto && !isVideo) return { reason: "Google Photos does not support this file type." };
+  const maximum = isPhoto ? maxGooglePhotoBytes : maxGoogleVideoBytes;
+  if (row.bytes <= 0) return { reason: "Google Photos cannot accept an empty media file." };
+  if (row.bytes > maximum) return { reason: `File exceeds the Google Photos ${isPhoto ? "200 MB photo" : "20 GB video"} limit.` };
+  return { fileName, mimeType: googlePhotoTypes[extension], kind: isPhoto ? "photo" : "video" };
+}
+
+function validatePhotosDestination(destination) {
+  if (destination?.type === "library") return { type: "library" };
+  if (destination?.type === "album" && typeof destination.title === "string") {
+    const title = destination.title.trim();
+    if (title && title.length <= 500 && !/[\x00-\x1f\x7f]/.test(title)) return { type: "album", title };
+  }
+  throw new Error("Choose the Google Photos library or enter a new album title of 1–500 characters.");
+}
 
 function validETag(tag) {
   return typeof tag === "string" && /^"[^"\r\n]+"$/.test(tag);
@@ -67,10 +103,18 @@ function validateVerificationUri(uri) {
 }
 
 class CleanerService {
-  constructor({ emit, confirm, protectionStore = null, historyStore = null, createClient = (id, onSignIn) => new GraphClient(id, true, onSignIn), scanDrive = scan }) {
+  constructor({
+    emit, confirm, protectionStore = null, historyStore = null,
+    createClient = (id, onSignIn) => new GraphClient(id, true, onSignIn),
+    createPhotosClient = (id) => new GooglePhotosClient(id),
+    downloadFile = (url, signal) => fetch(url, { method: "GET", redirect: "manual", signal }),
+    scanDrive = scan,
+  }) {
     this.emit = emit;
     this.confirm = confirm;
     this.createClient = createClient;
+    this.createPhotosClient = createPhotosClient;
+    this.downloadFile = downloadFile;
     this.scanDrive = scanDrive;
     this.protectionStore = protectionStore;
     this.historyStore = historyStore;
@@ -86,6 +130,10 @@ class CleanerService {
     this.driveId = null;
     this.scanCreatedAt = null;
     this.lastReport = null;
+    this.photosClient = null;
+    this.photosSignInController = null;
+    this.transferController = null;
+    this.lastTransfer = null;
   }
 
   async run(work) {
@@ -106,6 +154,7 @@ class CleanerService {
       this.driveId = null;
       this.scanCreatedAt = null;
       this.lastReport = null;
+      this.lastTransfer = null;
       this.protectedFolders = [];
       this.scanFolders = [];
       this.historyError = null;
@@ -154,6 +203,171 @@ class CleanerService {
       this.verification = null;
       this.signInController.abort();
     }
+  }
+
+  async connectGooglePhotos(clientId) {
+    return this.run(async () => {
+      this.photosClient?.disconnect();
+      this.photosClient = null;
+      this.lastTransfer = null;
+      if (!validGoogleClientId(clientId)) throw new Error("Enter a valid Google OAuth client ID.");
+      const controller = new AbortController();
+      this.photosSignInController = controller;
+      const client = this.createPhotosClient(clientId);
+      try {
+        await client.authorize(controller.signal);
+        controller.signal.throwIfAborted();
+        this.photosClient = client;
+      } finally {
+        this.photosSignInController = null;
+      }
+    });
+  }
+
+  cancelGooglePhotosSignIn() {
+    this.photosSignInController?.abort();
+  }
+
+  disconnectGooglePhotos() {
+    this.photosClient?.disconnect();
+    this.photosClient = null;
+    this.lastTransfer = null;
+  }
+
+  previewTransfer(ids, destination) {
+    if (!this.client) throw new Error("Connect OneDrive before transferring files.");
+    if (!this.photosClient) throw new Error("Connect Google Photos before transferring files.");
+    if (!Array.isArray(ids) || !ids.length || ids.some((id) => typeof id !== "string" || !this.videos.has(id)) ||
+        new Set(ids).size !== ids.length) {
+      throw new Error("Select valid files from the latest OneDrive scan.");
+    }
+    const target = validatePhotosDestination(destination);
+    const files = [];
+    const skipped = [];
+    for (const id of ids) {
+      const row = this.videos.get(id);
+      const media = googlePhotosMedia(row);
+      if (media.reason) skipped.push({ id, path: row.path, reason: media.reason });
+      else files.push({ id, path: row.path, bytes: row.bytes, fileName: media.fileName, mimeType: media.mimeType });
+    }
+    return { ids: [...ids], destination: target, files, skipped };
+  }
+
+  async transfer(ids, destination) {
+    return this.run(async () => {
+      const preview = this.previewTransfer(ids, destination);
+      const report = { createdAt: new Date().toISOString(), destination: preview.destination, uploaded: [], skipped: [...preview.skipped], failed: [] };
+      const transfer = { destination: preview.destination, albumId: null, report };
+      this.lastTransfer = transfer;
+      if (preview.files.length && preview.destination.type === "album") {
+        try {
+          transfer.albumId = await this.photosClient.createAlbum(preview.destination.title);
+        } catch (error) {
+          for (const file of preview.files) {
+            report.failed.push({ id: file.id, path: file.path, reason: error.message, retryable: error.retryable !== false && !error.uncertain });
+          }
+          return report;
+        }
+      }
+      await this.processTransfer(preview.files, transfer);
+      return report;
+    });
+  }
+
+  async retryTransfer() {
+    return this.run(async () => {
+      if (!this.lastTransfer || !this.photosClient) throw new Error("There are no Google Photos transfer failures to retry.");
+      const ids = this.lastTransfer.report.failed.filter((item) => item.retryable).map((item) => item.id);
+      if (!ids.length) throw new Error("There are no safely retryable Google Photos transfer failures.");
+      const preview = this.previewTransfer(ids, this.lastTransfer.destination);
+      const retryIds = new Set(ids);
+      this.lastTransfer.report.failed = this.lastTransfer.report.failed.filter((item) => !retryIds.has(item.id));
+      this.lastTransfer.report.skipped.push(...preview.skipped);
+      await this.processTransfer(preview.files, this.lastTransfer);
+      return this.lastTransfer.report;
+    });
+  }
+
+  async processTransfer(files, transfer) {
+    const controller = new AbortController();
+    this.transferController = controller;
+    try {
+      for (let index = 0; index < files.length; index += 1) {
+        const row = this.videos.get(files[index].id);
+        const file = files[index];
+        this.emit("transfer", { phase: "checking", completed: index, total: files.length, path: file.path });
+        try {
+          const current = await this.client.get(
+            `${graph}/me/drive/items/${encodeURIComponent(row.id)}?$select=id,name,size,file,folder,package,remoteItem,deleted,eTag,parentReference,@microsoft.graph.downloadUrl`,
+            controller.signal,
+          );
+          if (!matchesScannedFile(row, current)) {
+            transfer.report.skipped.push({ id: row.id, path: row.path, reason: "File changed since the scan; rescan to review it." });
+            continue;
+          }
+          const liveMedia = googlePhotosMedia({ ...row, bytes: current.size });
+          if (liveMedia.reason) {
+            transfer.report.skipped.push({ id: row.id, path: row.path, reason: liveMedia.reason });
+            continue;
+          }
+          const downloadUrl = validateDownloadUrl(current["@microsoft.graph.downloadUrl"]);
+          let response;
+          try {
+            response = await this.downloadFile(downloadUrl, controller.signal);
+          } catch (error) {
+            if (controller.signal.aborted) controller.signal.throwIfAborted();
+            throw new Error("Could not download the file from OneDrive. Check the connection and retry.", { cause: error });
+          }
+          if (response.status !== 200 || !response.body) {
+            await response.body?.cancel();
+            throw new Error(`OneDrive file download failed (HTTP ${response.status}).`);
+          }
+          const contentLength = response.headers.get("content-length");
+          if (contentLength && (!/^\d+$/.test(contentLength) || Number(contentLength) !== row.bytes)) {
+            await response.body.cancel();
+            throw new Error("The OneDrive download size did not match the scanned file.");
+          }
+          this.emit("transfer", { phase: "uploading", completed: index, total: files.length, bytesSent: 0, totalBytes: row.bytes, path: row.path });
+          const uploadToken = await this.photosClient.uploadMedia(response.body, {
+            size: row.bytes,
+            mimeType: liveMedia.mimeType,
+            signal: controller.signal,
+            onProgress: ({ bytesSent, totalBytes }) => this.emit("transfer", {
+              phase: "uploading", completed: index, total: files.length, bytesSent, totalBytes, path: row.path,
+            }),
+          });
+          const created = await this.photosClient.createMediaItem(uploadToken, liveMedia.fileName, transfer.albumId, controller.signal);
+          transfer.report.uploaded.push({
+            id: row.id,
+            path: row.path,
+            bytes: row.bytes,
+            mediaItemId: created.id,
+            verification: "provider-accepted",
+          });
+          this.emit("transfer", { phase: "uploaded", completed: index + 1, total: files.length, path: row.path });
+        } catch (error) {
+          transfer.report.failed.push({
+            id: row.id,
+            path: row.path,
+            reason: error.message,
+            retryable: error.retryable !== false && !error.uncertain,
+          });
+          this.emit("transfer", { phase: "failed", completed: index + 1, total: files.length, path: row.path });
+          if (controller.signal.aborted) {
+            for (const pending of files.slice(index + 1)) {
+              transfer.report.skipped.push({ id: pending.id, path: pending.path, reason: "Not attempted after transfer cancellation." });
+            }
+            break;
+          }
+        }
+      }
+    } finally {
+      this.transferController = null;
+    }
+  }
+
+  cancelTransfer() {
+    this.transferController?.abort();
   }
 
   verificationUri() {

@@ -19,46 +19,93 @@
 
   <div class="shell">
     <aside class="pane" aria-label="Account, summary and filters">
-      <section class="pane-section" aria-labelledby="connect-title">
-        <h2 id="connect-title">Account</h2>
-        <form id="signin-form" class="signin-form">
-          <label for="client-id">Application (client) ID</label>
-          <input id="client-id" placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off" spellcheck="false" required>
-          <label class="remember-id"><input id="remember-id" type="checkbox"> Remember app ID on this device</label>
-          <span class="caption">Saved after successful sign-in; uncheck to remove. No tokens or codes are saved.</span>
-          <span id="remember-feedback" class="caption" role="status" aria-live="polite"></span>
-          <button id="signin-button" class="button accent-outline" type="submit">Connect account</button>
-        </form>
-        <div id="device-panel" class="device-panel" hidden>
-          <strong>Finish signing in</strong>
-          <p id="device-message"></p>
-          <div class="code-row">
-            <code id="device-code" aria-label="Microsoft sign-in code"></code>
-            <button id="copy-code" class="button" type="button" disabled>Copy code</button>
+      <details class="pane-section connection-wizard" id="connection-wizard" open>
+        <summary class="connection-wizard-summary">
+          <strong>Cloud connections</strong>
+          <span id="connection-wizard-status" class="caption" aria-live="polite">OneDrive not connected · Google Photos optional</span>
+        </summary>
+        <div class="wizard-step" id="connection-step-onedrive" tabindex="-1">
+          <p class="wizard-step-title">Step 1 of 2 · Connect OneDrive</p>
+          <p class="caption">Connect the source to scan and select files. You can skip setup and connect later.</p>
+          <form id="signin-form" class="signin-form">
+            <label for="client-id">Application (client) ID</label>
+            <input id="client-id" placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off" spellcheck="false" required>
+            <label class="remember-id"><input id="remember-id" type="checkbox"> Remember app ID on this device</label>
+            <span class="caption">Saved after successful sign-in; uncheck to remove. No tokens or codes are saved.</span>
+            <span id="remember-feedback" class="caption" role="status" aria-live="polite"></span>
+            <button id="signin-button" class="button accent-outline" type="submit">Connect account</button>
+          </form>
+          <div id="device-panel" class="device-panel" hidden>
+            <strong>Finish signing in</strong>
+            <p id="device-message"></p>
+            <div class="code-row">
+              <code id="device-code" aria-label="Microsoft sign-in code"></code>
+              <button id="copy-code" class="button" type="button" disabled>Copy code</button>
+            </div>
+            <span id="copy-feedback" class="caption" role="status" aria-live="polite"></span>
+            <div class="device-actions">
+              <button id="open-signin" class="button accent" type="button">Open sign-in page</button>
+              <button id="new-code" class="button" type="button">Get a new code</button>
+            </div>
           </div>
-          <span id="copy-feedback" class="caption" role="status" aria-live="polite"></span>
-          <div class="device-actions">
-            <button id="open-signin" class="button accent" type="button">Open sign-in page</button>
-            <button id="new-code" class="button" type="button">Get a new code</button>
+          <details class="setup-help" id="setup-help">
+            <summary>Need a client ID? View setup steps</summary>
+            <div class="setup-instructions">
+              <p>Register an app with Microsoft Entra to connect your personal OneDrive.</p>
+              <button id="open-app-registrations" class="button" type="button">Open app registrations</button>
+              <span id="setup-feedback" class="caption" role="status" aria-live="polite"></span>
+              <ol>
+                <li>Sign in with an account allowed to register apps. Select <strong>New registration</strong>, name it, choose <strong>Personal Microsoft accounts only</strong>, leave Redirect URI blank, and select <strong>Register</strong>.</li>
+                <li>On the app's <strong>Overview</strong> page, copy the <strong>Application (client) ID</strong>, not the Object ID, and paste it above.</li>
+                <li>Open <strong>Authentication</strong> and under <strong>Advanced settings</strong> set <strong>Allow public client flows</strong> to <strong>Yes</strong>. Select <strong>Save</strong>. No client secret or redirect URI is needed.</li>
+                <li>Open <strong>API permissions</strong> &gt; <strong>Add a permission</strong> &gt; <strong>Microsoft Graph</strong> &gt; <strong>Delegated permissions</strong>. Add <strong>Files.ReadWrite</strong> for this app. Consent when prompted during sign-in.</li>
+              </ol>
+              <p>If sign-in reports <strong>AADSTS70002</strong>, verify the client ID, enable public client flows, and make sure personal Microsoft accounts are supported.</p>
+              <p>The registration account can differ from the personal OneDrive account you sign in with here.</p>
+            </div>
+          </details>
+          <div class="wizard-actions">
+            <button id="connection-next" class="button accent-outline" type="button">Next: Google Photos</button>
+            <button id="connection-skip" class="button subtle" type="button">Skip setup</button>
           </div>
         </div>
-        <details class="setup-help" id="setup-help">
-          <summary>Need a client ID? View setup steps</summary>
-          <div class="setup-instructions">
-            <p>Register an app with Microsoft Entra to connect your personal OneDrive.</p>
-            <button id="open-app-registrations" class="button" type="button">Open app registrations</button>
-            <span id="setup-feedback" class="caption" role="status" aria-live="polite"></span>
-            <ol>
-              <li>Sign in with an account allowed to register apps. Select <strong>New registration</strong>, name it, choose <strong>Personal Microsoft accounts only</strong>, leave Redirect URI blank, and select <strong>Register</strong>.</li>
-              <li>On the app's <strong>Overview</strong> page, copy the <strong>Application (client) ID</strong>, not the Object ID, and paste it above.</li>
-              <li>Open <strong>Authentication</strong> and under <strong>Advanced settings</strong> set <strong>Allow public client flows</strong> to <strong>Yes</strong>. Select <strong>Save</strong>. No client secret or redirect URI is needed.</li>
-              <li>Open <strong>API permissions</strong> &gt; <strong>Add a permission</strong> &gt; <strong>Microsoft Graph</strong> &gt; <strong>Delegated permissions</strong>. Add <strong>Files.ReadWrite</strong> for this app. Consent when prompted during sign-in.</li>
-            </ol>
-            <p>If sign-in reports <strong>AADSTS70002</strong>, verify the client ID, enable public client flows, and make sure personal Microsoft accounts are supported.</p>
-            <p>The registration account can differ from the personal OneDrive account you sign in with here.</p>
+        <div class="wizard-step" id="connection-step-google" tabindex="-1" hidden>
+          <p class="wizard-step-title">Step <span>2</span> of 2 · Optional destination</p>
+          <p class="caption">Connect Google Photos to copy selected OneDrive media. You can skip it and use OneDrive tools only.</p>
+          <label for="google-client-id">Google OAuth desktop client ID</label>
+          <input id="google-client-id" placeholder="000000000000-...apps.googleusercontent.com" autocomplete="off" spellcheck="false">
+          <label class="remember-id"><input id="remember-google-id" type="checkbox"> Remember client ID on this device</label>
+          <span class="caption">Only the client ID is saved when selected. OAuth tokens remain in memory. Set <code>GOOGLE_PHOTOS_CLIENT_ID</code> before <code>npm start</code> to prefill it without saving or signing in.</span>
+          <span id="google-photos-feedback" class="caption" role="status" aria-live="polite"></span>
+          <button id="google-photos-button" class="button accent-outline" type="button" disabled>Connect Google Photos</button>
+          <span id="google-photos-status" class="caption" role="status">Not connected</span>
+          <details class="setup-help" id="google-photos-setup">
+            <summary>Need a Google client ID? View setup steps</summary>
+            <div class="setup-instructions">
+              <p>Create a project in Google Cloud, enable the Google Photos Library API, configure the OAuth consent screen, and add your account as a test user while the app is in testing.</p>
+              <button id="open-google-cloud-console" class="button" type="button">Open Google Cloud credentials</button>
+              <ol>
+                <li>Create an OAuth client ID with application type <strong>Desktop app</strong>; paste the client ID here. Do not enter a client secret.</li>
+                <li>Public releases require Google's OAuth verification. Google may show an unverified-app warning while a project is in testing.</li>
+                <li>Authorize only the requested <strong>photoslibrary.appendonly</strong> access. Sign-in uses your system browser and a local PKCE callback.</li>
+              </ol>
+            </div>
+          </details>
+          <div class="wizard-actions">
+            <button id="connection-back" class="button subtle" type="button">Back</button>
+            <button id="connection-skip-google" class="button subtle" type="button">Skip Google Photos</button>
           </div>
-        </details>
-      </section>
+        </div>
+      </details>
+
+      <details class="pane-section destination-settings" id="photos-destination-settings">
+        <summary id="photos-title">Google Photos destination</summary>
+        <div class="destination-fields">
+        <label class="field">Destination<select id="photos-destination" disabled><option value="library">Google Photos library</option><option value="album">Create a new album</option></select></label>
+        <label id="photos-album-field" class="field" hidden>New album title<input id="photos-album-title" maxlength="500" autocomplete="off"></label>
+        <p class="caption">Google Photos accepts supported photos/videos, not documents. It has albums, not folders; existing albums and duplicate items in your library cannot be checked with upload-only access. Transfers create new items and never overwrite or delete OneDrive originals.</p>
+        </div>
+      </details>
 
       <section class="pane-section" aria-labelledby="filters-title">
         <h2 id="filters-title">Filters</h2>
@@ -75,7 +122,7 @@
         <h2 id="summary-title">Storage</h2>
         <strong id="quota-label">Connect to view quota</strong>
         <meter id="quota-meter" min="0" max="100" value="0" aria-label="OneDrive storage used" hidden></meter>
-        <strong id="potential-space">Potential space to recover: 0 B</strong>
+        <strong id="potential-space">Selected file size total: 0 B</strong>
         <p class="caption">Personal Microsoft storage may include other services. Selected size is an estimate; recycle-bin and quota changes may differ.</p>
         <h2>Scan summary</h2>
         <dl class="summary">
@@ -126,6 +173,17 @@
           <p class="caption">Streaming uses network data. Some formats or codecs may not play; open the file in OneDrive instead.</p>
           <p id="preview-feedback" class="caption" role="status"></p>
           <div id="preview-player"></div>
+        </section>
+        <section id="transfer-review" class="transfer-review" aria-labelledby="transfer-review-title" hidden>
+          <h2 id="transfer-review-title">Review Google Photos copy</h2>
+          <p id="transfer-review-summary"></p>
+          <p class="caption">Review the file list and destination, then select Start copy. OneDrive originals will remain unchanged. Google Photos confirms item creation but this app cannot verify bytes against the original.</p>
+          <div id="transfer-review-files" class="transfer-review-list"></div>
+          <div id="transfer-review-skipped" class="transfer-review-list"></div>
+          <div class="transfer-review-actions">
+            <button id="cancel-transfer-review" class="button" type="button">Cancel</button>
+            <button id="start-transfer" class="button accent" type="button" disabled>Start copy</button>
+          </div>
         </section>
         <section id="scan-live" class="scan-live" aria-labelledby="scan-live-title" hidden>
           <div class="scan-live-heading">
@@ -214,16 +272,29 @@
         <div id="report-list"></div>
         <button id="save-report" class="button" type="button">Save report</button>
       </details>
-      <footer class="actionbar" aria-label="Selection and deletion">
+      <details id="transfer-report" class="transfer-report" hidden>
+        <summary id="transfer-report-summary">Google Photos copy report</summary>
+        <div id="transfer-report-list"></div>
+        <button id="retry-transfer" class="button" type="button" disabled>Retry failed files</button>
+      </details>
+      <footer class="actionbar" aria-label="Copy to Google Photos or delete from OneDrive">
         <div class="selection-summary">
-          <div class="selection-totals"><strong id="selected-count">0 files</strong><span>selected</span><span aria-hidden="true">·</span><strong id="selected-size">0 B</strong><span>estimated space to recover</span></div>
+          <div class="selection-totals"><strong id="selected-count">0 files</strong><span>selected</span><span aria-hidden="true">·</span><strong id="selected-size">0 B</strong><span>selected size</span></div>
           <p id="hidden-selection" class="warning-text"></p>
-          <p class="caption">Files move to the OneDrive recycle bin. Recovery depends on OneDrive retention; items may later be permanently deleted.</p>
           <details id="selection-review" hidden><summary>Review all selected files</summary><div id="selected-list"></div></details>
         </div>
-        <div class="delete-controls">
-          <label for="confirmation">Type DELETE to confirm</label>
-          <div><input id="confirmation" placeholder="DELETE" autocomplete="off" spellcheck="false" disabled><button id="delete-button" class="button danger" type="button" disabled>Review deletion</button></div>
+        <div class="action-controls">
+          <div class="transfer-controls">
+            <label>Copy selected media to Google Photos</label>
+            <p id="copy-description" class="caption">Connect Google Photos from Cloud connections to enable copying.</p>
+            <button id="review-transfer" class="button accent-outline" type="button" disabled>Review copy</button>
+            <button id="cancel-transfer" class="button" type="button" hidden>Cancel transfer</button>
+          </div>
+          <div class="delete-controls">
+            <label for="confirmation">Delete selected files from OneDrive</label>
+            <p class="caption">Moves files to the recycle bin. Type DELETE, then review the list.</p>
+            <div><input id="confirmation" placeholder="DELETE" aria-label="Type DELETE to review OneDrive deletion" autocomplete="off" spellcheck="false" disabled><button id="delete-button" class="button danger" type="button" disabled>Review OneDrive deletion</button></div>
+          </div>
         </div>
       </footer>
     </main>
