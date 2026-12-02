@@ -1,0 +1,123 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 900" role="img" aria-labelledby="diagram-title diagram-description">
+  <title id="diagram-title">OneDrive to Google Photos transfer flow</title>
+  <desc id="diagram-description">The user authorizes Microsoft OneDrive with device-code sign-in and optionally authorizes Google Photos with OAuth and PKCE. The Electron desktop app keeps tokens in memory, reads OneDrive metadata, downloads only reviewed photos and videos, and uploads them directly to Google Photos. No transfer server is used and OneDrive originals remain unchanged.</desc>
+  <defs>
+    <linearGradient id="background" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f8faff"/>
+      <stop offset="1" stop-color="#eaf0fb"/>
+    </linearGradient>
+    <linearGradient id="app-fill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#eef3ff"/>
+      <stop offset="1" stop-color="#e4ebfa"/>
+    </linearGradient>
+    <marker id="arrow-blue" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto">
+      <path d="M1 1 11 6 1 11" fill="none" stroke="#4358c9" stroke-width="2"/>
+    </marker>
+    <marker id="arrow-green" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto">
+      <path d="M1 1 11 6 1 11" fill="none" stroke="#16805b" stroke-width="2"/>
+    </marker>
+    <style>
+      text { font-family: "Segoe UI", Arial, sans-serif; fill: #17213d; }
+      .eyebrow { font-size: 15px; font-weight: 700; letter-spacing: 2px; fill: #4a5fc4; }
+      .title { font-size: 31px; font-weight: 700; letter-spacing: -.5px; }
+      .subtitle { font-size: 16px; fill: #586681; }
+      .section-title { font-size: 14px; font-weight: 700; letter-spacing: 1.5px; fill: #596781; }
+      .card-title { font-size: 19px; font-weight: 700; }
+      .body { font-size: 15px; fill: #43516c; }
+      .small { font-size: 13px; fill: #586681; }
+      .label { font-size: 13px; font-weight: 700; fill: #3349af; }
+      .number { font-size: 14px; font-weight: 700; fill: #fff; }
+      .white { fill: #fff; }
+    </style>
+  </defs>
+  <rect width="1200" height="900" rx="26" fill="url(#background)"/>
+  <circle cx="1095" cy="90" r="115" fill="#d9e8ff" opacity=".55"/>
+  <circle cx="1080" cy="95" r="70" fill="#e7e1ff" opacity=".58"/>
+
+  <text x="54" y="58" class="eyebrow">ON-DEVICE, USER-CONTROLLED TRANSFER</text>
+  <text x="54" y="102" class="title">Your files move directly between providers</text>
+  <text x="54" y="130" class="subtitle">OAuth authorizes the desktop app. Only the media you review and start copying is uploaded.</text>
+
+  <text x="54" y="177" class="section-title">1. AUTHORIZE THE PROVIDERS</text>
+  <rect x="50" y="195" width="535" height="210" rx="18" fill="#fff" stroke="#d7e0f0" stroke-width="1.5"/>
+  <rect x="50" y="195" width="8" height="210" rx="4" fill="#1976d2"/>
+  <circle cx="88" cy="231" r="18" fill="#e5f0ff"/>
+  <text x="88" y="236" text-anchor="middle" class="label">MS</text>
+  <text x="118" y="237" class="card-title">OneDrive sign-in</text>
+  <text x="82" y="273" class="body">1. Enter your Microsoft app client ID.</text>
+  <text x="82" y="301" class="body">2. Approve the device-code request in Microsoft's</text>
+  <text x="101" y="323" class="body">system browser using your personal account.</text>
+  <text x="82" y="355" class="label">Delegated Graph access: Files.ReadWrite</text>
+  <text x="82" y="382" class="small">Access and refresh tokens stay in app memory.</text>
+
+  <rect x="615" y="195" width="535" height="210" rx="18" fill="#fff" stroke="#d7e0f0" stroke-width="1.5"/>
+  <rect x="615" y="195" width="8" height="210" rx="4" fill="#6d55c9"/>
+  <circle cx="653" cy="231" r="18" fill="#eee9ff"/>
+  <text x="653" y="236" text-anchor="middle" class="label">G</text>
+  <text x="683" y="237" class="card-title">Google Photos (optional)</text>
+  <text x="647" y="273" class="body">1. Enter the Desktop OAuth client ID and secret.</text>
+  <text x="647" y="301" class="body">2. Approve Google's request in the system browser.</text>
+  <text x="647" y="329" class="body">3. Return through a local PKCE callback.</text>
+  <text x="647" y="355" class="label">Write-only scope: photoslibrary.appendonly</text>
+  <text x="647" y="382" class="small">Tokens stay in memory; the client secret is never saved.</text>
+
+  <text x="54" y="454" class="section-title">2. REVIEW, DOWNLOAD, AND COPY</text>
+
+  <rect x="50" y="476" width="240" height="232" rx="18" fill="#fff" stroke="#d7e0f0" stroke-width="1.5"/>
+  <rect x="50" y="476" width="240" height="8" rx="4" fill="#1976d2"/>
+  <circle cx="88" cy="520" r="19" fill="#e5f0ff"/>
+  <path d="M76 523c0-6 5-10 11-9 2-6 11-7 14-1 6 0 10 5 9 10z" fill="#1976d2"/>
+  <text x="120" y="526" class="card-title">Your OneDrive</text>
+  <text x="76" y="568" class="body">Read-only scan of file</text>
+  <text x="76" y="590" class="body">metadata via Microsoft Graph.</text>
+  <text x="76" y="628" class="body">Only reviewed photos and</text>
+  <text x="76" y="650" class="body">videos are downloaded.</text>
+  <text x="76" y="683" class="small">Files are rechecked before copy.</text>
+
+  <rect x="378" y="476" width="440" height="232" rx="18" fill="url(#app-fill)" stroke="#98a9de" stroke-width="2"/>
+  <rect x="378" y="476" width="440" height="8" rx="4" fill="#4358c9"/>
+  <rect x="414" y="505" width="32" height="32" rx="9" fill="#4358c9"/>
+  <path d="M423 521l6 6 10-13" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="458" y="527" class="card-title">OneDrive Cleaner desktop app</text>
+  <rect x="410" y="552" width="376" height="54" rx="10" fill="#fff" stroke="#d4def2"/>
+  <text x="430" y="575" class="label">Renderer</text>
+  <text x="430" y="595" class="small">Select files, review destination, explicitly start copy.</text>
+  <rect x="410" y="617" width="376" height="66" rx="10" fill="#fff" stroke="#d4def2"/>
+  <text x="430" y="641" class="label">Electron main process</text>
+  <text x="430" y="662" class="small">Tokens stay here; selected bytes are streamed.</text>
+  <text x="430" y="678" class="small">Renderer gets progress, never tokens.</text>
+
+  <rect x="906" y="476" width="244" height="232" rx="18" fill="#fff" stroke="#d7e0f0" stroke-width="1.5"/>
+  <rect x="906" y="476" width="244" height="8" rx="4" fill="#16805b"/>
+  <circle cx="945" cy="520" r="19" fill="#e3f6ed"/>
+  <circle cx="945" cy="520" r="8" fill="#fff" stroke="#16805b" stroke-width="3"/>
+  <circle cx="945" cy="520" r="3" fill="#16805b"/>
+  <text x="977" y="526" class="card-title">Google Photos</text>
+  <text x="932" y="568" class="body">Upload media bytes, then</text>
+  <text x="932" y="590" class="body">create a new library item.</text>
+  <text x="932" y="628" class="body">Optionally place it in an</text>
+  <text x="932" y="650" class="body">album created by the app.</text>
+  <text x="932" y="683" class="small">Originals remain unchanged.</text>
+
+  <path d="M290 560H364" fill="none" stroke="#4358c9" stroke-width="3" marker-end="url(#arrow-blue)"/>
+  <rect x="285" y="524" width="106" height="30" rx="15" fill="#e9edff"/>
+  <text x="338" y="544" text-anchor="middle" class="label">metadata</text>
+  <path d="M290 637H364" fill="none" stroke="#16805b" stroke-width="3" marker-end="url(#arrow-green)"/>
+  <rect x="280" y="647" width="116" height="30" rx="15" fill="#e4f6ed"/>
+  <text x="338" y="667" text-anchor="middle" class="label">selected bytes</text>
+
+  <path d="M818 560H892" fill="none" stroke="#16805b" stroke-width="3" marker-end="url(#arrow-green)"/>
+  <rect x="812" y="524" width="112" height="30" rx="15" fill="#e4f6ed"/>
+  <text x="868" y="544" text-anchor="middle" class="label">HTTPS upload</text>
+  <path d="M892 650H818" fill="none" stroke="#4358c9" stroke-width="2.5" stroke-dasharray="7 6" marker-end="url(#arrow-blue)"/>
+  <text x="854" y="678" text-anchor="middle" class="small">result + progress</text>
+
+  <path d="M315 405C315 443 533 432 533 463" fill="none" stroke="#7890d9" stroke-width="2" stroke-dasharray="6 6" marker-end="url(#arrow-blue)"/>
+  <path d="M882 405C882 443 662 432 662 463" fill="none" stroke="#7890d9" stroke-width="2" stroke-dasharray="6 6" marker-end="url(#arrow-blue)"/>
+  <rect x="50" y="754" width="1100" height="94" rx="18" fill="#17213d"/>
+  <circle cx="91" cy="801" r="20" fill="#2d3d69"/>
+  <path d="M82 801l7 7 12-15" fill="none" stroke="#72e1af" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="127" y="791" class="white" font-size="18" font-weight="700">No transfer relay server</text>
+  <text x="127" y="817" class="white" font-size="15" opacity=".85">The desktop app talks directly to Microsoft and Google; selected file bytes pass through the app's memory only.</text>
+  <text x="127" y="837" class="white" font-size="15" opacity=".85">OneDrive originals remain unchanged after copy.</text>
+</svg>
