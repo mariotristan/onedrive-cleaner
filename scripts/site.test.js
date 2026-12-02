@@ -35,6 +35,15 @@ test("product page has valid local navigation and bundled assets", () => {
       const source = asset.getAttribute("src") || asset.getAttribute("href");
       assert.ok(fs.existsSync(path.join(directory, source)), source);
     }
+    const diagram = new JSDOM(fs.readFileSync(path.join(directory, "diagrams", "transfer-flow.svg"), "utf8"), { contentType: "image/svg+xml" });
+    try {
+      assert.equal(diagram.window.document.documentElement.localName, "svg");
+      assert.ok(diagram.window.document.querySelector("title")?.textContent.trim());
+      assert.ok(diagram.window.document.querySelector("desc")?.textContent.trim());
+      assert.match(diagram.window.document.documentElement.textContent, /Files.ReadWrite/);
+      assert.match(diagram.window.document.documentElement.textContent, /photoslibrary.appendonly/);
+      assert.match(diagram.window.document.documentElement.textContent, /originals remain unchanged/i);
+    } finally { diagram.window.close(); }
     assert.match(document.getElementById("safety").textContent, /recycle bin/i);
     assert.match(document.getElementById("install").textContent, /Work and school accounts are not supported/);
     assert.match(document.getElementById("features").textContent, /slider.*MiB/i);
@@ -42,6 +51,8 @@ test("product page has valid local navigation and bundled assets", () => {
     assert.match(document.getElementById("install").textContent, /remember its app ID on this device/i);
     assert.match(document.getElementById("photos").textContent, /Copy media to Google Photos/i);
     assert.match(document.getElementById("photos").textContent, /OneDrive originals unchanged/i);
+    assert.match(document.getElementById("how-it-works").textContent, /directly between the app and each provider/i);
+    assert.equal(document.querySelector("#how-it-works img").getAttribute("src"), "diagrams/transfer-flow.svg");
     assert.match(document.getElementById("install").textContent, /step-by-step setup wizard.*OneDrive is required.*Google Photos is optional/i);
     const roadmap = document.getElementById("roadmap");
     assert.match(roadmap.textContent, /Google Photos media copying is available/i);
