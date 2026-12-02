@@ -59,6 +59,30 @@ test("Google OAuth client ID can be remembered, validated and removed", async (t
   assert.equal(await loadGoogleClientId(directory), null);
 });
 
+test("Google OAuth callback progress is forwarded while token exchange is pending", async () => {
+  const events = [];
+  let capturedSecret;
+  let finishAuthorization;
+  const service = new CleanerService({
+    emit: (type, data) => events.push({ type, data }),
+    createPhotosClient: (_clientId, onAuthProgress, clientSecret) => {
+      capturedSecret = clientSecret;
+      return {
+        authorize: async () => {
+          onAuthProgress();
+          await new Promise((resolve) => { finishAuthorization = resolve; });
+        },
+      };
+    },
+  });
+  const connection = service.connectGooglePhotos("123456789-test.apps.googleusercontent.com", "  test-client-secret  ");
+  await new Promise(setImmediate);
+  assert.equal(capturedSecret, "test-client-secret");
+  assert.deepEqual(events, [{ type: "google-photos-auth", data: { phase: "token-exchange" } }]);
+  finishAuthorization();
+  await connection;
+});
+
 test("scan and report files round-trip and invalid or oversized scans are rejected", async (t) => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "cleaner-scan-"));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
@@ -242,6 +266,73 @@ test("Google Photos transfer uploads media to an app-created album without delet
   assert.equal(deleted.length, 0);
 });
 
+test("Google Photos transfer falls back to the validated Graph content redirect when the annotation is absent", async () => {
+  const { service, events } = transferFixture({
+    getItem: (id) => ({ ...mediaItem(id), "@microsoft.graph.downloadUrl": undefined }),
+  });
+  await service.signIn(clientId);
+  await service.scan();
+  const fallbackIds = [];
+  service.client.getDownloadUrl = async (id) => {
+    fallbackIds.push(id);
+    return `https://example.files.1drv.com/${id}`;
+  };
+  const photos = mockPhotosClient();
+  service.photosClient = photos.client;
+
+  const report = await service.transfer(["one"], { type: "library" });
+
+  assert.deepEqual(fallbackIds, ["one"]);
+  assert.deepEqual(report.uploaded.map((item) => item.path), ["/one.mp4"]);
+  assert.deepEqual(report.failed, []);
+  assert.doesNotMatch(JSON.stringify(events), /files\.1drv\.com|private-token/);
+});
+
+test("Google Photos transfer accepts the exact Microsoft personal-content download host", async () => {
+  const requested = [];
+  const { service, events } = transferFixture({
+    getItem: (id) => ({ ...mediaItem(id), "@microsoft.graph.downloadUrl": undefined }),
+    downloadFile: async (url) => {
+      requested.push(url);
+      return new Response(Buffer.alloc(items[0].bytes), {
+        status: 200, headers: { "content-length": String(items[0].bytes) },
+      });
+    },
+  });
+  await service.signIn(clientId);
+  await service.scan();
+  service.client.getDownloadUrl = async () => "https://my.microsoftpersonalcontent.com/one?sig=private-token";
+  service.photosClient = mockPhotosClient().client;
+
+  const report = await service.transfer(["one"], { type: "library" });
+
+  assert.equal(new URL(requested[0]).hostname, "my.microsoftpersonalcontent.com");
+  assert.deepEqual(report.uploaded.map((item) => item.path), ["/one.mp4"]);
+  assert.deepEqual(report.failed, []);
+  assert.doesNotMatch(JSON.stringify(events), /microsoftpersonalcontent|private-token/);
+});
+
+test("Google Photos transfer rejects an untrusted Graph content redirect", async () => {
+  const { service } = transferFixture({
+    getItem: (id) => ({ ...mediaItem(id), "@microsoft.graph.downloadUrl": undefined }),
+  });
+  await service.signIn(clientId);
+  await service.scan();
+  service.client.getDownloadUrl = async () => "https://my.microsoftpersonalcontent.com.attacker.test/file?sig=private-token";
+  let downloadCalled = false;
+  service.downloadFile = async () => {
+    downloadCalled = true;
+    return new Response(Buffer.alloc(0));
+  };
+  service.photosClient = mockPhotosClient().client;
+
+  const report = await service.transfer(["one"], { type: "library" });
+
+  assert.equal(downloadCalled, false);
+  assert.match(report.failed[0].reason, /host: my\.microsoftpersonalcontent\.com\.attacker\.test/);
+  assert.doesNotMatch(report.failed[0].reason, /https|file|sig|private-token/);
+});
+
 test("Google Photos retry attempts failed files without re-uploading completed items", async () => {
   const { service, deleted } = transferFixture();
   await service.signIn(clientId);
@@ -390,7 +481,7 @@ test("video preview streams only validated Microsoft URLs with bounded ranges an
     },
     onError: (message) => errors.push(message),
   });
-  assert.throws(() => stream.open({ url: "https://files.1drv.com.attacker.test/private", bytes: 4, mimeType: "video/mp4" }), /unsupported preview/);
+  assert.throws(() => stream.open({ url: "https://files.1drv.com.attacker.test/private", bytes: 4, mimeType: "video/mp4" }), /unsupported download address/);
   assert.throws(() => stream.open({ url: "https://example.files.1drv.com/path", bytes: 4, mimeType: "text/html" }), /not supported/);
   const url = stream.open({ url: "https://example.files.1drv.com/path?secret=hidden", bytes: 4, mimeType: "video/mp4" });
   assert.doesNotMatch(url, /secret|1drv/);

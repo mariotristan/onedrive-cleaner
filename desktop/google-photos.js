@@ -64,11 +64,18 @@ async function* readChunks(source, size) {
 }
 
 class GooglePhotosClient {
-  constructor(clientId, { fetchImpl = fetch, openExternal = async () => {}, now = Date.now } = {}) {
+  constructor(clientId, {
+    fetchImpl = fetch, openExternal = async () => {}, onAuthProgress = () => {}, clientSecret = "", now = Date.now,
+  } = {}) {
     if (!validGoogleClientId(clientId)) throw new Error("Enter a valid Google OAuth client ID.");
+    if (typeof clientSecret !== "string" || clientSecret.length > 4096) {
+      throw new Error("The Google OAuth client secret must be text no longer than 4096 characters.");
+    }
     this.clientId = clientId;
+    this.clientSecret = clientSecret.trim() || null;
     this.fetch = fetchImpl;
     this.openExternal = openExternal;
+    this.onAuthProgress = onAuthProgress;
     this.now = now;
     this.accessToken = null;
     this.refreshToken = null;
@@ -124,7 +131,8 @@ class GooglePhotosClient {
         return;
       }
       response.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" })
-        .end("Google Photos connected. You can close this window and return to the app.");
+        .end("Authorization received. Return to the app to finish connecting Google Photos.");
+      this.onAuthProgress();
       finishCallback(null, code);
     });
 
@@ -156,13 +164,15 @@ class GooglePhotosClient {
         this.openExternal(authorizationUrl.href).then(() => codePromise),
       ]);
       signal?.throwIfAborted();
-      const result = await this.tokenRequest({
+      const tokenRequest = {
         client_id: this.clientId,
         code,
         code_verifier: verifier,
         grant_type: "authorization_code",
         redirect_uri: redirectUri,
-      }, signal);
+      };
+      if (this.clientSecret) tokenRequest.client_secret = this.clientSecret;
+      const result = await this.tokenRequest(tokenRequest, signal);
       this.setTokens(result);
     } finally {
       clearTimeout(callbackTimer);
@@ -190,7 +200,14 @@ class GooglePhotosClient {
       throw new Error("Google sign-in returned an invalid response.", { cause: error });
     }
     if (!response.ok) {
-      const error = new Error("Google sign-in failed. Check the OAuth client setup and try again.");
+      const code = typeof result?.error === "string" && /^[a-z][a-z0-9_]{0,63}$/i.test(result.error)
+        ? ` (${result.error})`
+        : "";
+      const description = typeof result?.error_description === "string"
+        ? result.error_description.replace(/[\x00-\x1f\x7f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 240)
+        : "";
+      const detail = description ? `: ${description}` : "";
+      const error = new Error(`Google sign-in failed${code} (HTTP ${response.status})${detail}. Check the OAuth client setup and try again.`);
       error.status = response.status;
       throw error;
     }
@@ -209,11 +226,13 @@ class GooglePhotosClient {
 
   async refresh(signal) {
     if (!this.refreshToken) throw new Error("Google Photos authorization expired. Connect again to retry.");
-    this.setTokens(await this.tokenRequest({
+    const tokenRequest = {
       client_id: this.clientId,
       grant_type: "refresh_token",
       refresh_token: this.refreshToken,
-    }, signal));
+    };
+    if (this.clientSecret) tokenRequest.client_secret = this.clientSecret;
+    this.setTokens(await this.tokenRequest(tokenRequest, signal));
   }
 
   async request(url, options = {}, operation = "request") {
@@ -360,6 +379,7 @@ class GooglePhotosClient {
   disconnect() {
     this.accessToken = null;
     this.refreshToken = null;
+    this.clientSecret = null;
     this.expiresAt = 0;
   }
 }

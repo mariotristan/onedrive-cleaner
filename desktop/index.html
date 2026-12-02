@@ -24,16 +24,38 @@
           <strong>Cloud connections</strong>
           <span id="connection-wizard-status" class="caption" aria-live="polite">OneDrive not connected · Google Photos optional</span>
         </summary>
+        <div class="connection-wizard-intro">
+          <p class="connection-wizard-kicker">ACCOUNT SETUP</p>
+          <h2>Connect your cloud accounts</h2>
+          <p>OneDrive is required to continue. Google Photos is optional and can be connected later.</p>
+        </div>
+        <nav class="connection-progress" aria-label="Connection setup progress">
+          <ol>
+            <li id="connection-progress-onedrive" class="is-current" aria-current="step">
+              <span class="connection-progress-number" aria-hidden="true">1</span>
+              <span class="connection-progress-copy"><strong>OneDrive</strong><small id="connection-progress-onedrive-state">Required</small></span>
+            </li>
+            <li id="connection-progress-google">
+              <span class="connection-progress-number" aria-hidden="true">2</span>
+              <span class="connection-progress-copy"><strong>Google Photos</strong><small id="connection-progress-google-state">Optional</small></span>
+            </li>
+          </ol>
+        </nav>
         <div class="wizard-step" id="connection-step-onedrive" tabindex="-1">
-          <p class="wizard-step-title">Step 1 of 2 · Connect OneDrive</p>
-          <p class="caption">Connect the source to scan and select files. You can skip setup and connect later.</p>
+          <p class="wizard-step-eyebrow"><span>STEP 1 OF 2</span><span class="wizard-requirement">REQUIRED</span></p>
+          <h3 class="wizard-step-title">Connect OneDrive</h3>
+          <p class="wizard-step-description">Connect the source account to scan your files. Nothing changes unless you explicitly confirm a deletion.</p>
           <form id="signin-form" class="signin-form">
-            <label for="client-id">Application (client) ID</label>
-            <input id="client-id" placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off" spellcheck="false" required>
-            <label class="remember-id"><input id="remember-id" type="checkbox"> Remember app ID on this device</label>
-            <span class="caption">Saved after successful sign-in; uncheck to remove. No tokens or codes are saved.</span>
-            <span id="remember-feedback" class="caption" role="status" aria-live="polite"></span>
-            <button id="signin-button" class="button accent-outline" type="submit">Connect account</button>
+            <fieldset class="wizard-form-group">
+              <legend>Microsoft Entra app</legend>
+              <label for="client-id">Application (client) ID</label>
+              <input id="client-id" aria-describedby="client-id-hint" placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off" spellcheck="false" required>
+              <span id="client-id-hint" class="caption">Paste the Application (client) ID from your app registration. Do not enter a client secret.</span>
+              <label class="remember-id"><input id="remember-id" type="checkbox"> Remember app ID on this device</label>
+              <span class="caption">Saved after successful sign-in; uncheck to remove. No tokens or codes are saved.</span>
+            </fieldset>
+            <span id="remember-feedback" class="caption wizard-feedback" role="status" aria-live="polite"></span>
+            <button id="signin-button" class="button accent" type="submit">Connect account</button>
           </form>
           <div id="device-panel" class="device-panel" hidden>
             <strong>Finish signing in</strong>
@@ -53,7 +75,7 @@
             <div class="setup-instructions">
               <p>Register an app with Microsoft Entra to connect your personal OneDrive.</p>
               <button id="open-app-registrations" class="button" type="button">Open app registrations</button>
-              <span id="setup-feedback" class="caption" role="status" aria-live="polite"></span>
+              <span id="setup-feedback" class="caption wizard-feedback" role="status" aria-live="polite"></span>
               <ol>
                 <li>Sign in with an account allowed to register apps. Select <strong>New registration</strong>, name it, choose <strong>Personal Microsoft accounts only</strong>, leave Redirect URI blank, and select <strong>Register</strong>.</li>
                 <li>On the app's <strong>Overview</strong> page, copy the <strong>Application (client) ID</strong>, not the Object ID, and paste it above.</li>
@@ -65,27 +87,34 @@
             </div>
           </details>
           <div class="wizard-actions">
-            <button id="connection-next" class="button accent-outline" type="button">Next: Google Photos</button>
-            <button id="connection-skip" class="button subtle" type="button">Skip setup</button>
+            <button id="connection-next" class="button accent-outline" type="button">Continue to Google Photos</button>
           </div>
         </div>
         <div class="wizard-step" id="connection-step-google" tabindex="-1" hidden>
-          <p class="wizard-step-title">Step <span>2</span> of 2 · Optional destination</p>
-          <p class="caption">Connect Google Photos to copy selected OneDrive media. You can skip it and use OneDrive tools only.</p>
-          <label for="google-client-id">Google OAuth desktop client ID</label>
-          <input id="google-client-id" placeholder="000000000000-...apps.googleusercontent.com" autocomplete="off" spellcheck="false">
-          <label class="remember-id"><input id="remember-google-id" type="checkbox"> Remember client ID on this device</label>
-          <span class="caption">Only the client ID is saved when selected. OAuth tokens remain in memory. Set <code>GOOGLE_PHOTOS_CLIENT_ID</code> before <code>npm start</code> to prefill it without saving or signing in.</span>
-          <span id="google-photos-feedback" class="caption" role="status" aria-live="polite"></span>
-          <button id="google-photos-button" class="button accent-outline" type="button" disabled>Connect Google Photos</button>
-          <span id="google-photos-status" class="caption" role="status">Not connected</span>
+          <p class="wizard-step-eyebrow"><span>STEP 2 OF 2</span><span class="wizard-requirement optional">OPTIONAL</span></p>
+          <h3 class="wizard-step-title">Add Google Photos (optional)</h3>
+          <p class="wizard-step-description">Choose Google Photos as a destination for media copies, or skip this step and use OneDrive only.</p>
+          <fieldset class="wizard-form-group">
+            <legend>Google Cloud OAuth app</legend>
+            <label for="google-client-id">Desktop app client ID</label>
+            <input id="google-client-id" aria-describedby="google-client-id-hint" placeholder="000000000000-...apps.googleusercontent.com" autocomplete="off" spellcheck="false">
+            <span id="google-client-id-hint" class="caption">Use a Desktop app OAuth client ID and its matching client secret.</span>
+            <label for="google-client-secret">Client secret (required to connect)</label>
+            <input id="google-client-secret" type="password" autocomplete="off" spellcheck="false" aria-describedby="google-client-secret-hint" required>
+            <span id="google-client-secret-hint" class="caption">Sent only to Google, never saved, kept in memory while connected, and cleared from the form after success.</span>
+            <label class="remember-id"><input id="remember-google-id" type="checkbox"> Remember client ID on this device</label>
+            <span class="caption">Only the client ID is saved when selected. OAuth tokens remain in memory. Set <code>GOOGLE_PHOTOS_CLIENT_ID</code> before <code>npm start</code> to prefill it without saving or signing in.</span>
+          </fieldset>
+          <span id="google-photos-feedback" class="caption wizard-feedback" role="status" aria-live="polite"></span>
+          <button id="google-photos-button" class="button accent" type="button" disabled>Connect Google Photos</button>
+          <span id="google-photos-status" class="wizard-status" data-state="idle" role="status">Not connected</span>
           <details class="setup-help" id="google-photos-setup">
             <summary>Need a Google client ID? View setup steps</summary>
             <div class="setup-instructions">
               <p>Create a project in Google Cloud, enable the Google Photos Library API, configure the OAuth consent screen, and add your account as a test user while the app is in testing.</p>
               <button id="open-google-cloud-console" class="button" type="button">Open Google Cloud credentials</button>
               <ol>
-                <li>Create an OAuth client ID with application type <strong>Desktop app</strong>; paste the client ID here. Do not enter a client secret.</li>
+                <li>Create an OAuth client ID with application type <strong>Desktop app</strong>; paste its client ID and client secret here.</li>
                 <li>Public releases require Google's OAuth verification. Google may show an unverified-app warning while a project is in testing.</li>
                 <li>Authorize only the requested <strong>photoslibrary.appendonly</strong> access. Sign-in uses your system browser and a local PKCE callback.</li>
               </ol>
@@ -93,7 +122,7 @@
           </details>
           <div class="wizard-actions">
             <button id="connection-back" class="button subtle" type="button">Back</button>
-            <button id="connection-skip-google" class="button subtle" type="button">Skip Google Photos</button>
+            <button id="connection-skip-google" class="button subtle" type="button">Continue with OneDrive only</button>
           </div>
         </div>
       </details>
@@ -101,7 +130,8 @@
       <details class="pane-section destination-settings" id="photos-destination-settings">
         <summary id="photos-title">Google Photos destination</summary>
         <div class="destination-fields">
-        <label class="field">Destination<select id="photos-destination" disabled><option value="library">Google Photos library</option><option value="album">Create a new album</option></select></label>
+        <label class="field">Destination (required)<select id="photos-destination" aria-describedby="photos-destination-hint" required disabled><option value="" selected disabled>Choose a destination</option><option value="library">Google Photos library</option><option value="album">Create a new album</option></select></label>
+        <p id="photos-destination-hint" class="caption">Required: choose a destination to enable Review copy.</p>
         <label id="photos-album-field" class="field" hidden>New album title<input id="photos-album-title" maxlength="500" autocomplete="off"></label>
         <p class="caption">Google Photos accepts supported photos/videos, not documents. It has albums, not folders; existing albums and duplicate items in your library cannot be checked with upload-only access. Transfers create new items and never overwrite or delete OneDrive originals.</p>
         </div>
@@ -203,7 +233,7 @@
           <p class="scan-live-note">The total number of items is not known until the scan finishes.</p>
         </section>
         <details id="scan-dashboard" class="scan-dashboard" hidden>
-          <summary>Scan dashboard <span>All scanned files, regardless of filters</span></summary>
+          <summary>Scan dashboard <span>All scanned files (search and filters don't apply)</span></summary>
           <div class="dashboard-grid">
             <section aria-labelledby="breakdown-title">
               <h3 id="breakdown-title">Storage by file type</h3>
@@ -255,7 +285,11 @@
             </div>
           </details>
         </details>
-        <table id="file-table">
+        <section id="file-list-heading" class="file-list-heading" aria-labelledby="file-list-title" hidden>
+          <h2 id="file-list-title">Filtered file list</h2>
+          <p id="file-list-scope" class="caption">Shows only files matching the current search and filters.</p>
+        </section>
+        <table id="file-table" aria-labelledby="file-list-title" aria-describedby="file-list-scope">
           <thead><tr>
             <th scope="col" class="check-column"><input type="checkbox" id="select-visible" aria-label="Select visible files" disabled></th>
             <th scope="col">Name</th>
