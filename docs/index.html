@@ -17,6 +17,7 @@
         <a class="brand" href="#top"><img class="brand-icon" src="icon.png" alt="" width="34" height="34"> OneDrive File Cleaner</a>
         <nav aria-label="Main navigation">
           <a href="#features">Features</a>
+          <a href="#how-it-works">How it works</a>
           <a href="#safety">Safety</a>
           <a href="#photos">Google Photos</a>
           <a href="#roadmap">More migration</a>
@@ -77,6 +78,18 @@
           <p>Connect OneDrive first, then optionally set up Google Photos with a Desktop app OAuth client ID and its matching client secret. Copies leave the OneDrive originals unchanged; the app never deletes them as part of a transfer.</p>
           <p><a href="guide.html#google-photos-migration">Read Google Photos setup and transfer details</a></p>
         </div>
+      </div>
+    </section>
+
+    <section class="soft" id="how-it-works">
+      <div class="wrap">
+        <span class="eyebrow">Data flow and authentication</span>
+        <h2>How the app <em>copies media.</em></h2>
+        <p class="intro">You connect each account directly to the desktop app. It scans OneDrive, lets you review selected photos and videos, then copies only after you start the transfer.</p>
+        <figure class="architecture-diagram" role="region" aria-label="Scrollable transfer architecture diagram" tabindex="0">
+          <img src="diagrams/transfer-flow.svg" alt="Architecture diagram: Microsoft device-code sign-in and optional Google OAuth authorize the desktop app; OneDrive metadata and selected media flow through the app to the Google Photos API, with tokens kept in memory and originals left unchanged.">
+          <figcaption>Authentication and file data go directly between the app and each provider. No intermediary transfer service is used. On narrow screens, scroll horizontally to read the labels.</figcaption>
+        </figure>
       </div>
     </section>
 
