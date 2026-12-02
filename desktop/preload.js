@@ -27,7 +27,7 @@ contextBridge.exposeInMainWorld("cleaner", {
   loadGoogleClientId: () => ipcRenderer.invoke("load-google-client-id"),
   saveGoogleClientId: (clientId) => ipcRenderer.invoke("save-google-client-id", clientId),
   clearGoogleClientId: () => ipcRenderer.invoke("clear-google-client-id"),
-  connectGooglePhotos: (clientId) => ipcRenderer.invoke("connect-google-photos", clientId),
+  connectGooglePhotos: (clientId, clientSecret) => ipcRenderer.invoke("connect-google-photos", clientId, clientSecret),
   cancelGooglePhotosSignIn: () => ipcRenderer.invoke("cancel-google-photos-signin"),
   disconnectGooglePhotos: () => ipcRenderer.invoke("disconnect-google-photos"),
   previewTransfer: (ids, destination) => ipcRenderer.invoke("preview-transfer", ids, destination),

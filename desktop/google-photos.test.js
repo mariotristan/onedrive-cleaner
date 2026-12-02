@@ -20,6 +20,9 @@ function activeClient(fetchImpl) {
 
 test("Google Photos desktop sign-in uses loopback PKCE and only append-only access", async () => {
   let authorization;
+  let callbackMessage = "";
+  let authProgress = 0;
+  let browserResponse;
   const client = new GooglePhotosClient(clientId, {
     fetchImpl: async (url, options) => {
       assert.equal(url, "https://oauth2.googleapis.com/token");
@@ -27,12 +30,53 @@ test("Google Photos desktop sign-in uses loopback PKCE and only append-only acce
       assert.equal(options.body.get("client_id"), clientId);
       assert.equal(options.body.get("code"), "test-code");
       assert.ok(options.body.get("code_verifier"));
+      assert.equal(options.body.has("client_secret"), false);
+      return new Response(JSON.stringify({ access_token: "access", refresh_token: "refresh", expires_in: 3600 }), {
+        status: 200, headers: { "content-type": "application/json" },
+      });
+    },
+    onAuthProgress: () => { authProgress += 1; },
+    openExternal: async (url) => {
+      authorization = new URL(url);
+      const callback = new URL(authorization.searchParams.get("redirect_uri"));
+      callback.searchParams.set("state", authorization.searchParams.get("state"));
+      callback.searchParams.set("code", "test-code");
+      browserResponse = new Promise((resolve, reject) => {
+        http.get(callback, (response) => {
+          response.setEncoding("utf8");
+          response.on("data", (chunk) => { callbackMessage += chunk; });
+          response.once("end", resolve);
+          response.resume();
+        }).once("error", reject);
+      });
+      await browserResponse;
+    },
+  });
+  await client.authorize();
+  await browserResponse;
+  assert.equal(authorization.searchParams.get("scope"), photosScope);
+  assert.equal(authorization.searchParams.get("code_challenge_method"), "S256");
+  assert.match(authorization.searchParams.get("code_challenge"), /^[A-Za-z0-9_-]+$/);
+  assert.equal(new URL(authorization.searchParams.get("redirect_uri")).hostname, "127.0.0.1");
+  assert.equal(client.accessToken, "access");
+  assert.equal(client.refreshToken, "refresh");
+  assert.match(callbackMessage, /Authorization received.*finish connecting/);
+  assert.doesNotMatch(callbackMessage, /Google Photos connected/);
+  assert.equal(authProgress, 1);
+});
+
+test("Google OAuth desktop client secret is optional and used only when supplied", async () => {
+  const requests = [];
+  const client = new GooglePhotosClient(clientId, {
+    clientSecret: "test-client-secret",
+    fetchImpl: async (_url, options) => {
+      requests.push(options.body);
       return new Response(JSON.stringify({ access_token: "access", refresh_token: "refresh", expires_in: 3600 }), {
         status: 200, headers: { "content-type": "application/json" },
       });
     },
     openExternal: async (url) => {
-      authorization = new URL(url);
+      const authorization = new URL(url);
       const callback = new URL(authorization.searchParams.get("redirect_uri"));
       callback.searchParams.set("state", authorization.searchParams.get("state"));
       callback.searchParams.set("code", "test-code");
@@ -45,12 +89,11 @@ test("Google Photos desktop sign-in uses loopback PKCE and only append-only acce
     },
   });
   await client.authorize();
-  assert.equal(authorization.searchParams.get("scope"), photosScope);
-  assert.equal(authorization.searchParams.get("code_challenge_method"), "S256");
-  assert.match(authorization.searchParams.get("code_challenge"), /^[A-Za-z0-9_-]+$/);
-  assert.equal(new URL(authorization.searchParams.get("redirect_uri")).hostname, "127.0.0.1");
-  assert.equal(client.accessToken, "access");
-  assert.equal(client.refreshToken, "refresh");
+  assert.equal(requests[0].get("client_secret"), "test-client-secret");
+  await client.refresh();
+  assert.equal(requests[1].get("client_secret"), "test-client-secret");
+  client.disconnect();
+  assert.equal(client.clientSecret, null);
 });
 
 test("Google Photos authorization rejects mismatched state, denial and malformed callbacks", async () => {
@@ -84,8 +127,13 @@ test("Google Photos token errors and expired authorization are explicit", async 
   await assert.rejects(networkClient.tokenRequest({ grant_type: "authorization_code" }), /could not reach Google's authorization service/);
   const invalidClient = new GooglePhotosClient(clientId, { fetchImpl: async () => new Response("{") });
   await assert.rejects(invalidClient.tokenRequest({ grant_type: "authorization_code" }), /invalid response/);
-  const rejectedClient = new GooglePhotosClient(clientId, { fetchImpl: async () => new Response("{}", { status: 400 }) });
-  await assert.rejects(rejectedClient.tokenRequest({ grant_type: "authorization_code" }), /OAuth client setup/);
+  const rejectedClient = new GooglePhotosClient(clientId, {
+    fetchImpl: async () => new Response(JSON.stringify({
+      error: "invalid_client",
+      error_description: "Missing required parameter:\nclient_secret",
+    }), { status: 400 }),
+  });
+  await assert.rejects(rejectedClient.tokenRequest({ grant_type: "authorization_code" }), /invalid_client.*HTTP 400.*Missing required parameter: client_secret.*OAuth client setup/);
   assert.throws(() => rejectedClient.setTokens({ access_token: "", expires_in: 60 }), /valid authorization/);
   await assert.rejects(rejectedClient.refresh(), /authorization expired/);
   await assert.rejects(rejectedClient.request("https://photoslibrary.googleapis.com/v1/albums"), /authorization expired/);
