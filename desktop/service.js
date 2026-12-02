@@ -205,15 +205,20 @@ class CleanerService {
     }
   }
 
-  async connectGooglePhotos(clientId) {
+  async connectGooglePhotos(clientId, clientSecret = "") {
     return this.run(async () => {
+      if (!validGoogleClientId(clientId)) throw new Error("Enter a valid Google OAuth client ID.");
+      if (typeof clientSecret !== "string" || clientSecret.length > 4096) {
+        throw new Error("The Google OAuth client secret must be text no longer than 4096 characters.");
+      }
       this.photosClient?.disconnect();
       this.photosClient = null;
       this.lastTransfer = null;
-      if (!validGoogleClientId(clientId)) throw new Error("Enter a valid Google OAuth client ID.");
       const controller = new AbortController();
       this.photosSignInController = controller;
-      const client = this.createPhotosClient(clientId);
+      const client = this.createPhotosClient(clientId, () => {
+        this.emit?.("google-photos-auth", { phase: "token-exchange" });
+      }, clientSecret.trim());
       try {
         await client.authorize(controller.signal);
         controller.signal.throwIfAborted();
@@ -310,7 +315,9 @@ class CleanerService {
             transfer.report.skipped.push({ id: row.id, path: row.path, reason: liveMedia.reason });
             continue;
           }
-          const downloadUrl = validateDownloadUrl(current["@microsoft.graph.downloadUrl"]);
+          const downloadUrlValue = current["@microsoft.graph.downloadUrl"] ??
+            await this.client.getDownloadUrl(row.id, controller.signal);
+          const downloadUrl = validateDownloadUrl(downloadUrlValue);
           let response;
           try {
             response = await this.downloadFile(downloadUrl, controller.signal);

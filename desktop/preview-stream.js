@@ -6,8 +6,10 @@ function validateDownloadUrl(value) {
   let url;
   try { url = new URL(value); } catch { throw new Error("OneDrive returned an invalid download address."); }
   if (url.protocol !== "https:" || url.username || url.password || url.port || url.hash ||
-      !/^(?:[a-z0-9-]+\.)+files\.1drv\.com$/.test(url.hostname)) {
-    throw new Error("OneDrive returned an unsupported preview or transfer address.");
+      (url.hostname !== "my.microsoftpersonalcontent.com" &&
+        !/^(?:[a-z0-9-]+\.)+files\.1drv\.com$/.test(url.hostname))) {
+    const host = /^[a-z0-9.-]{1,253}$/.test(url.hostname) ? url.hostname : "unrecognized";
+    throw new Error(`OneDrive returned an unsupported download address (host: ${host}).`);
   }
   return url.href;
 }

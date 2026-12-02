@@ -1,6 +1,11 @@
 const $ = (id) => document.getElementById(id);
 let videos = [];
 let selected = new Set();
+let selectedBytes = 0n;
+let visibleRows = [];
+let visibleSelectedCount = 0;
+let rowElements = new Map();
+let selectedListNodes = new Map();
 let connected = false;
 let googlePhotosConnected = false;
 let connectionWizardStep = 1;
@@ -56,44 +61,107 @@ function setStatus(message, error = false) {
   $("status").parentElement.classList.toggle("error", error);
 }
 
-function selectedRows() {
-  return videos.filter((video) => selected.has(video.id));
-}
-
 function totalBytes(rows) {
   return rows.reduce((sum, row) => sum + BigInt(row.bytes), 0n);
+}
+
+function updateSelectionControls() {
+  $("clear-selection").disabled = busy || !selected.size;
+  $("confirmation").disabled = busy || !scanned || !selected.size;
+  $("delete-button").disabled = busy || !scanned || !selected.size || $("confirmation").value !== "DELETE" || $("min-size").hasAttribute("aria-invalid");
+  $("select-visible").disabled = busy || !scanned || !visibleRows.length || $("min-size").hasAttribute("aria-invalid");
+}
+
+function updateSelectionSummary() {
+  $("selected-count").textContent = `${selected.size} files`;
+  $("selected-size").textContent = formatSize(selectedBytes);
+  $("potential-space").textContent = `Selected file size total: ${formatSize(selectedBytes)}`;
+  $("hidden-selection").textContent = selected.size > visibleSelectedCount
+    ? `${selected.size - visibleSelectedCount} selected file(s) hidden by filters. They remain selected for any action.`
+    : "";
+  const selectVisible = $("select-visible");
+  selectVisible.checked = visibleRows.length > 0 && visibleSelectedCount === visibleRows.length;
+  selectVisible.indeterminate = visibleSelectedCount > 0 && !selectVisible.checked;
+  $("selection-review").hidden = !selected.size;
+}
+
+function renderSelectedList() {
+  const list = $("selected-list");
+  const fragment = document.createDocumentFragment();
+  selectedListNodes.clear();
+  for (const video of videos) {
+    if (!selected.has(video.id)) continue;
+    const item = document.createElement("div");
+    item.textContent = `${video.path} — ${formatSize(video.bytes)}`;
+    selectedListNodes.set(video.id, item);
+    fragment.append(item);
+  }
+  list.replaceChildren(fragment);
+}
+
+function updateSelectedListItem(video) {
+  const existing = selectedListNodes.get(video.id);
+  if (selected.has(video.id)) {
+    if (existing) return;
+    const item = document.createElement("div");
+    item.textContent = `${video.path} — ${formatSize(video.bytes)}`;
+    selectedListNodes.set(video.id, item);
+    $("selected-list").append(item);
+  } else if (existing) {
+    existing.remove();
+    selectedListNodes.delete(video.id);
+  }
 }
 
 function renderConnectionWizard() {
   $("connection-step-onedrive").hidden = connectionWizardStep !== 1;
   $("connection-step-google").hidden = connectionWizardStep !== 2;
+  const onedriveProgress = $("connection-progress-onedrive");
+  const googleProgress = $("connection-progress-google");
+  onedriveProgress.classList.toggle("is-current", connectionWizardStep === 1);
+  onedriveProgress.classList.toggle("is-complete", connected);
+  googleProgress.classList.toggle("is-current", connectionWizardStep === 2);
+  googleProgress.classList.toggle("is-complete", googlePhotosConnected);
+  for (const [step, current] of [[onedriveProgress, connectionWizardStep === 1], [googleProgress, connectionWizardStep === 2]]) {
+    if (current) step.setAttribute("aria-current", "step");
+    else step.removeAttribute("aria-current");
+  }
+  $("connection-progress-onedrive-state").textContent = connected ? "Connected" : "Required";
+  $("connection-progress-google-state").textContent = googlePhotosConnected ? "Connected" : "Optional";
   const status = `${connected ? "OneDrive connected" : "OneDrive not connected"} · ${googlePhotosConnected ? "Google Photos connected" : "Google Photos optional"}`;
   if ($("connection-wizard-status").textContent !== status) $("connection-wizard-status").textContent = status;
 }
 
 function updateControls() {
   renderConnectionWizard();
-  $("connection-skip").textContent = connected ? "Done" : "Skip setup";
-  $("connection-skip-google").textContent = googlePhotosConnected ? "Done" : "Skip Google Photos";
-  $("connection-next").disabled = busy;
+  $("connection-skip-google").textContent = googlePhotosConnected ? "Done" : "Continue with OneDrive only";
+  $("connection-next").disabled = busy || !connected;
   $("connection-back").disabled = busy;
-  $("connection-skip").disabled = busy;
-  $("connection-skip-google").disabled = busy;
+  $("connection-skip-google").disabled = busy || !connected;
   $("signin-button").textContent = connected ? "Switch account" : "Connect account";
   $("signin-button").disabled = busy || preferenceBusy || preferenceLoading;
   $("client-id").disabled = busy || preferenceBusy || preferenceLoading;
   $("remember-id").disabled = busy || preferenceBusy || preferenceLoading;
   $("google-client-id").disabled = busy || googlePreferenceBusy || googlePreferenceLoading;
+  $("google-client-secret").disabled = busy || googlePreferenceBusy || googlePreferenceLoading;
   $("remember-google-id").disabled = busy || googlePreferenceBusy || googlePreferenceLoading;
   $("google-photos-button").textContent = googlePhotosConnected ? "Switch Google account" : "Connect Google Photos";
-  $("google-photos-button").disabled = busy || googlePreferenceBusy || googlePreferenceLoading;
+  $("google-photos-button").disabled = busy || !connected || googlePreferenceBusy || googlePreferenceLoading ||
+    !$("google-client-secret").value.trim();
   $("photos-destination").disabled = busy || !googlePhotosConnected;
   $("photos-album-title").disabled = busy || !googlePhotosConnected || $("photos-destination").value !== "album";
   $("photos-album-field").hidden = $("photos-destination").value !== "album";
   $("copy-description").textContent = googlePhotosConnected
     ? "Creates new items. OneDrive originals stay unchanged."
     : "Connect Google Photos from Cloud connections to enable copying.";
-  $("review-transfer").disabled = busy || !connected || !googlePhotosConnected || !scanned || !selected.size;
+  const destinationSelected = $("photos-destination").value === "library" || $("photos-destination").value === "album";
+  $("photos-destination-hint").textContent = !destinationSelected
+    ? "Required: choose a destination to enable Review copy."
+    : $("photos-destination").value === "album"
+      ? "New album selected. Enter an album title, then select Review copy."
+      : "Google Photos library selected. Select Review copy to continue.";
+  $("review-transfer").disabled = busy || !connected || !googlePhotosConnected || !scanned ||
+    !selected.size || !destinationSelected;
   $("start-transfer").disabled = busy || !transferPreview || !transferPreview.files.length;
   $("cancel-transfer").hidden = !transferActive;
   $("retry-transfer").disabled = busy || $("transfer-report-list").dataset.retryable !== "true";
@@ -117,10 +185,7 @@ function updateControls() {
   for (const button of $("protected-list").querySelectorAll("button")) button.disabled = busy || !scanned;
   $("load-scan").disabled = busy || !connected;
   $("save-report").disabled = busy;
-  $("clear-selection").disabled = busy || !selected.size;
-  $("confirmation").disabled = busy || !scanned || !selected.size;
-  $("delete-button").disabled = busy || !scanned || !selected.size || $("confirmation").value !== "DELETE" || $("min-size").hasAttribute("aria-invalid");
-  $("select-visible").disabled = busy || !scanned || !visibleVideos().length || $("min-size").hasAttribute("aria-invalid");
+  updateSelectionControls();
 }
 
 function visibleVideos() {
@@ -491,29 +556,30 @@ $("preview-close").addEventListener("click", async () => {
 
 function render() {
   renderDashboard();
-  const visible = visibleVideos();
-  const chosen = selectedRows();
+  visibleRows = visibleVideos();
+  visibleSelectedCount = 0;
+  selectedBytes = 0n;
+  for (const video of videos) {
+    if (selected.has(video.id)) selectedBytes += BigInt(video.bytes);
+  }
+  for (const video of visibleRows) {
+    if (selected.has(video.id)) visibleSelectedCount += 1;
+  }
   $("video-count").textContent = scanned ? String(videos.length) : "—";
   $("video-size").textContent = scanned ? formatSize(totalBytes(videos)) : "—";
-  $("selected-count").textContent = `${chosen.length} files`;
-  $("selected-size").textContent = formatSize(totalBytes(chosen));
-  $("potential-space").textContent = `Selected file size total: ${formatSize(totalBytes(chosen))}`;
-  $("visible-count").textContent = scanning ? "Scan in progress" : scanned ? `${visible.length} of ${videos.length} shown` : "No scan yet";
-  $("select-visible").checked = visible.length > 0 && visible.every((video) => selected.has(video.id));
-  $("select-visible").indeterminate = visible.some((video) => selected.has(video.id)) && !$("select-visible").checked;
-  const visibleIds = new Set(visible.map((file) => file.id));
-  const hiddenCount = chosen.filter((file) => !visibleIds.has(file.id)).length;
-  $("hidden-selection").textContent = hiddenCount ? `${hiddenCount} selected file(s) hidden by filters. They remain selected for any action.` : "";
+  $("visible-count").textContent = scanning ? "Scan in progress" : scanned ? `${visibleRows.length} of ${videos.length} shown` : "No scan yet";
+  updateSelectionSummary();
 
   const list = $("video-list");
   list.replaceChildren();
+  rowElements = new Map();
   const fragment = document.createDocumentFragment();
   const largest = videos.reduce((max, file) => Math.max(max, file.bytes), 0);
   $("min-size-slider").max = String(largest);
   $("min-size-slider").value = String(Math.min(minimumBytes, largest));
   $("min-size-slider").setAttribute("aria-valuetext", formatSize(Math.min(minimumBytes, largest)));
   $("min-size-range").textContent = `0 B – ${formatSize(largest)}`;
-  for (const video of visible) {
+  for (const video of visibleRows) {
     const row = document.createElement("tr");
     row.classList.toggle("selected", selected.has(video.id));
     row.classList.toggle("is-video", Boolean(video.isVideo));
@@ -524,11 +590,23 @@ function render() {
     checkbox.disabled = busy;
     checkbox.setAttribute("aria-label", `Select ${video.path}`);
     checkbox.addEventListener("change", () => {
-      if (checkbox.checked) selected.add(video.id);
-      else selected.delete(video.id);
+      const isSelected = checkbox.checked;
+      if (selected.has(video.id) === isSelected) return;
+      if (isSelected) {
+        selected.add(video.id);
+        selectedBytes += BigInt(video.bytes);
+        visibleSelectedCount += 1;
+      } else {
+        selected.delete(video.id);
+        selectedBytes -= BigInt(video.bytes);
+        visibleSelectedCount -= 1;
+      }
+      row.classList.toggle("selected", isSelected);
+      updateSelectedListItem(video);
       clearTransferReview();
       $("confirmation").value = "";
-      render();
+      updateSelectionSummary();
+      updateSelectionControls();
     });
     row.addEventListener("click", (event) => {
       if (event.target !== checkbox && !checkbox.disabled) checkbox.click();
@@ -536,23 +614,18 @@ function render() {
     selectCell.append(checkbox);
     row.append(selectCell, nameCell(video), typeCell(video), sizeCell(video, largest), openCell(video));
     fragment.append(row);
+    rowElements.set(video.id, { row, checkbox });
   }
   list.append(fragment);
   $("scan-live").hidden = !scanning;
   $("file-table").hidden = scanning;
+  $("file-list-heading").hidden = !scanned || scanning;
   $("scan-live-title").textContent = scanCancelling ? "Stopping your scan" : "Scanning your OneDrive";
   $("scan-live-message").textContent = scanCancelling ? "Waiting for the scan to stop." : "Files will appear after the scan completes.";
-  $("empty").hidden = scanning || visible.length > 0;
+  $("empty").hidden = scanning || visibleRows.length > 0;
   $("empty").firstElementChild.textContent = scanned ? "No files match these filters" : "Your files will appear here";
   $("empty").lastElementChild.textContent = scanned ? "Try another search or scan again." : connected ? "Select Scan OneDrive to find files." : "Connect your account, then start a scan.";
-  $("selection-review").hidden = !chosen.length;
-  const review = document.createDocumentFragment();
-  for (const video of chosen) {
-    const item = document.createElement("div");
-    item.textContent = `${video.path} — ${formatSize(video.bytes)}`;
-    review.append(item);
-  }
-  $("selected-list").replaceChildren(review);
+  renderSelectedList();
   updateControls();
 }
 
@@ -656,6 +729,9 @@ function startSignIn() {
       throw error;
     }
     connected = true;
+    connectionWizardStep = 2;
+    updateControls();
+    $("connection-step-google").focus();
     $("connection-state").textContent = "Connected";
     $("connection-state").classList.add("connected");
     $("device-panel").hidden = true;
@@ -697,12 +773,22 @@ $("connection-back").addEventListener("click", () => {
   $("connection-step-onedrive").focus();
 });
 function closeConnectionWizard() {
+  if (!connected) return;
   const wizard = $("connection-wizard");
   wizard.open = false;
   wizard.querySelector("summary").focus();
 }
-$("connection-skip").addEventListener("click", closeConnectionWizard);
 $("connection-skip-google").addEventListener("click", closeConnectionWizard);
+$("connection-wizard").querySelector("summary").addEventListener("click", (event) => {
+  const wizard = $("connection-wizard");
+  if (wizard.open) event.preventDefault();
+  else {
+    wizard.ownerDocument.defaultView.setTimeout(() => {
+      const field = connectionWizardStep === 1 ? $("client-id") : $("google-client-id");
+      if (wizard.open && !field.disabled) field.focus();
+    }, 0);
+  }
+});
 
 $("client-id").addEventListener("input", () => { preferenceTouched = true; });
 $("remember-id").addEventListener("change", async () => {
@@ -728,6 +814,19 @@ function preferenceError(error) {
   return error.message.replace(/^Error invoking remote method '[^']+': (?:Error|TypeError): /, "");
 }
 
+function setGooglePhotosFeedback(message, tone = "error") {
+  const feedback = $("google-photos-feedback");
+  feedback.textContent = message;
+  if (message) feedback.dataset.tone = tone;
+  else delete feedback.dataset.tone;
+}
+
+function setGooglePhotosStatus(message, state) {
+  const status = $("google-photos-status");
+  status.textContent = message;
+  status.dataset.state = state;
+}
+
 async function loadRememberedClientId() {
   try {
     const clientId = await window.cleaner.loadClientId();
@@ -740,36 +839,56 @@ async function loadRememberedClientId() {
   } finally {
     preferenceLoading = false;
     updateControls();
+    if ($("connection-wizard").open && connectionWizardStep === 1 && !connected) $("client-id").focus();
   }
 }
 
 $("google-photos-button").addEventListener("click", () => {
   googlePreferenceTouched = true;
   const clientId = $("google-client-id").value.trim();
+  const clientSecret = $("google-client-secret").value.trim();
+  if (!clientSecret) {
+    setGooglePhotosFeedback("Enter the matching client secret before connecting.");
+    updateControls();
+    $("google-client-secret").focus();
+    return;
+  }
   operation(async () => {
     googlePhotosConnected = false;
-    $("google-photos-status").textContent = "Complete authorization in your browser...";
-    $("google-photos-feedback").textContent = "";
+    setGooglePhotosStatus("Complete authorization in your browser...", "pending");
+    setGooglePhotosFeedback("");
     $("transfer-report").hidden = true;
     clearTransferReview();
-    await window.cleaner.connectGooglePhotos(clientId);
+    try {
+      await window.cleaner.connectGooglePhotos(clientId, clientSecret);
+    } catch (error) {
+      googlePhotosConnected = false;
+      setGooglePhotosStatus("Not connected", "idle");
+      setGooglePhotosFeedback(preferenceError(error));
+      throw error;
+    }
     googlePhotosConnected = true;
-    $("google-photos-status").textContent = "Connected";
+    $("google-client-secret").value = "";
+    setGooglePhotosStatus("Connected", "connected");
+    let saveFailed = false;
     if ($("remember-google-id").checked) {
       try {
         await window.cleaner.saveGoogleClientId(clientId);
       } catch (error) {
-        $("google-photos-feedback").textContent = `Could not save client ID: ${preferenceError(error)}`;
+        saveFailed = true;
+        setGooglePhotosFeedback(`Could not save client ID: ${preferenceError(error)}`);
       }
     }
+    if (!saveFailed) closeConnectionWizard();
     setStatus("Google Photos connected. Select OneDrive files and review the transfer before starting.");
   });
 });
 
 $("google-client-id").addEventListener("input", () => { googlePreferenceTouched = true; });
+$("google-client-secret").addEventListener("input", updateControls);
 $("remember-google-id").addEventListener("change", async () => {
   googlePreferenceTouched = true;
-  $("google-photos-feedback").textContent = "";
+  setGooglePhotosFeedback("");
   if ($("remember-google-id").checked) return;
   googlePreferenceBusy = true;
   updateControls();
@@ -778,7 +897,7 @@ $("remember-google-id").addEventListener("change", async () => {
     googlePreferenceCleared = true;
   } catch (error) {
     $("remember-google-id").checked = true;
-    $("google-photos-feedback").textContent = `Could not remove saved client ID: ${preferenceError(error)}`;
+    setGooglePhotosFeedback(`Could not remove saved client ID: ${preferenceError(error)}`);
   } finally {
     googlePreferenceBusy = false;
     updateControls();
@@ -790,8 +909,7 @@ async function loadRememberedGoogleClientId() {
     const environmentClientId = await window.cleaner.googleClientIdFromEnvironment();
     if (!googlePreferenceTouched && !$("google-client-id").value && environmentClientId) {
       $("google-client-id").value = environmentClientId;
-      $("google-photos-feedback").textContent =
-        "Loaded from GOOGLE_PHOTOS_CLIENT_ID. No sign-in or transfer starts automatically.";
+      setGooglePhotosFeedback("Loaded from GOOGLE_PHOTOS_CLIENT_ID. No sign-in or transfer starts automatically.", "info");
       return;
     }
     const clientId = await window.cleaner.loadGoogleClientId();
@@ -800,16 +918,17 @@ async function loadRememberedGoogleClientId() {
       $("remember-google-id").checked = true;
     }
   } catch (error) {
-    if (!googlePreferenceCleared) $("google-photos-feedback").textContent = `Could not load Google Photos client ID: ${preferenceError(error)}`;
+    if (!googlePreferenceCleared) setGooglePhotosFeedback(`Could not load Google Photos client ID: ${preferenceError(error)}`);
   } finally {
     googlePreferenceLoading = false;
     updateControls();
+    if ($("connection-wizard").open && connectionWizardStep === 2) $("google-client-id").focus();
   }
 }
 
 $("open-google-cloud-console").addEventListener("click", async () => {
   try { await window.cleaner.openGoogleCloudConsole(); }
-  catch (error) { $("google-photos-feedback").textContent = `Could not open Google Cloud Console: ${error.message}`; }
+  catch (error) { setGooglePhotosFeedback(`Could not open Google Cloud Console: ${error.message}`); }
 });
 
 $("photos-destination").addEventListener("change", () => {
@@ -817,15 +936,24 @@ $("photos-destination").addEventListener("change", () => {
   updateControls();
 });
 $("photos-album-title").addEventListener("input", clearTransferReview);
-$("review-transfer").addEventListener("click", () => operation(async () => {
-  const destination = $("photos-destination").value === "album"
+$("review-transfer").addEventListener("click", () => {
+  const destinationType = $("photos-destination").value;
+  if (destinationType !== "library" && destinationType !== "album") {
+    setStatus("Choose a Google Photos destination before reviewing the copy.");
+    $("photos-destination").focus();
+    updateControls();
+    return;
+  }
+  const destination = destinationType === "album"
     ? { type: "album", title: $("photos-album-title").value }
     : { type: "library" };
-  const preview = await window.cleaner.previewTransfer([...selected], destination);
-  showTransferPreview(preview);
-  $("transfer-report").hidden = true;
-  setStatus("Review the selected files and destination, then explicitly start the copy.");
-}));
+  operation(async () => {
+    const preview = await window.cleaner.previewTransfer([...selected], destination);
+    showTransferPreview(preview);
+    $("transfer-report").hidden = true;
+    setStatus("Review the selected files and destination, then explicitly start the copy.");
+  });
+});
 $("cancel-transfer-review").addEventListener("click", clearTransferReview);
 $("start-transfer").addEventListener("click", () => {
   if (!transferPreview || busy) return;
@@ -1072,17 +1200,44 @@ $("save-report").addEventListener("click", () => operation(async () => {
 }));
 $("clear-selection").addEventListener("click", () => {
   selected.clear();
-  clearTransferReview();
-  filtersChanged();
-});
-$("select-visible").addEventListener("change", () => {
-  for (const video of visibleVideos()) {
-    if ($("select-visible").checked) selected.add(video.id);
-    else selected.delete(video.id);
+  selectedBytes = 0n;
+  visibleSelectedCount = 0;
+  for (const { row, checkbox } of rowElements.values()) {
+    checkbox.checked = false;
+    row.classList.remove("selected");
   }
   clearTransferReview();
   $("confirmation").value = "";
-  render();
+  renderSelectedList();
+  updateSelectionSummary();
+  updateSelectionControls();
+});
+$("selection-review").addEventListener("toggle", () => {
+  if ($("selection-review").open) renderSelectedList();
+});
+$("select-visible").addEventListener("change", () => {
+  const selecting = $("select-visible").checked;
+  for (const video of visibleRows) {
+    const isSelected = selected.has(video.id);
+    if (selecting && !isSelected) {
+      selected.add(video.id);
+      selectedBytes += BigInt(video.bytes);
+    } else if (!selecting && isSelected) {
+      selected.delete(video.id);
+      selectedBytes -= BigInt(video.bytes);
+    }
+    const elements = rowElements.get(video.id);
+    if (elements) {
+      elements.checkbox.checked = selecting;
+      elements.row.classList.toggle("selected", selecting);
+    }
+  }
+  visibleSelectedCount = selecting ? visibleRows.length : 0;
+  clearTransferReview();
+  $("confirmation").value = "";
+  renderSelectedList();
+  updateSelectionSummary();
+  updateSelectionControls();
 });
 $("confirmation").addEventListener("input", updateControls);
 $("delete-button").addEventListener("click", () => operation(async () => {
@@ -1123,6 +1278,10 @@ $("delete-button").addEventListener("click", () => operation(async () => {
 window.cleaner.onProgress(({ type, data }) => {
   if (type === "preview-error") {
     $("preview-feedback").textContent = data.message;
+    return;
+  }
+  if (type === "google-photos-auth") {
+    setGooglePhotosStatus("Authorization received. Finishing sign-in...", "pending");
     return;
   }
   if (type === "signin") {

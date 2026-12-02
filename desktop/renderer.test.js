@@ -151,7 +151,7 @@ test("video preview opens in app and closes without selecting the file", async (
   } finally { dom.window.close(); }
 });
 
-test("cloud connection wizard navigates, skips and can be reopened", async () => {
+test("full-screen connection wizard requires OneDrive and lets users skip optional Google Photos", async () => {
   const { dom, document } = setup();
   const wizard = document.getElementById("connection-wizard");
   try {
@@ -159,18 +159,37 @@ test("cloud connection wizard navigates, skips and can be reopened", async () =>
     assert.equal(wizard.open, true);
     assert.equal(document.getElementById("connection-step-onedrive").hidden, false);
     assert.equal(document.getElementById("connection-step-google").hidden, true);
+    assert.match(document.getElementById("connection-step-onedrive").querySelector(".wizard-step-eyebrow").textContent, /STEP 1 OF 2.*REQUIRED/);
+    assert.equal(document.getElementById("connection-step-onedrive").querySelector("fieldset legend").textContent, "Microsoft Entra app");
+    assert.match(document.getElementById("connection-step-google").querySelector(".wizard-step-eyebrow").textContent, /STEP 2 OF 2.*OPTIONAL/);
+    assert.equal(document.getElementById("connection-step-google").querySelector("fieldset legend").textContent, "Google Cloud OAuth app");
+    assert.equal(document.getElementById("google-client-secret").required, true);
+    assert.equal(document.getElementById("connection-progress-onedrive").getAttribute("aria-current"), "step");
+    assert.equal(document.getElementById("connection-progress-google").hasAttribute("aria-current"), false);
+    assert.equal(document.getElementById("connection-next").disabled, true);
+    assert.equal(document.getElementById("connection-skip"), null);
     document.getElementById("connection-next").click();
+    assert.equal(document.getElementById("connection-step-onedrive").hidden, false);
+    wizard.querySelector("summary").click();
+    assert.equal(wizard.open, true);
+    document.getElementById("signin-form").dispatchEvent(new dom.window.Event("submit", { cancelable: true }));
+    await settle();
+    assert.match(document.getElementById("connection-wizard-status").textContent, /OneDrive connected/);
     assert.equal(document.getElementById("connection-step-onedrive").hidden, true);
     assert.equal(document.getElementById("connection-step-google").hidden, false);
+    assert.equal(document.getElementById("connection-progress-onedrive").classList.contains("is-complete"), true);
+    assert.equal(document.getElementById("connection-progress-onedrive-state").textContent, "Connected");
+    assert.equal(document.getElementById("connection-progress-google").getAttribute("aria-current"), "step");
     assert.equal(document.activeElement, document.getElementById("connection-step-google"));
-    document.getElementById("connection-back").click();
-    assert.equal(document.getElementById("connection-step-onedrive").hidden, false);
-    assert.equal(document.activeElement, document.getElementById("connection-step-onedrive"));
-    document.getElementById("connection-skip").click();
+    assert.equal(document.getElementById("connection-skip-google").textContent, "Continue with OneDrive only");
+    document.getElementById("connection-skip-google").click();
     assert.equal(wizard.open, false);
     assert.equal(document.activeElement, wizard.querySelector("summary"));
     wizard.querySelector("summary").click();
     assert.equal(wizard.open, true);
+    document.getElementById("connection-back").click();
+    assert.equal(document.getElementById("connection-step-onedrive").hidden, false);
+    assert.equal(document.activeElement, document.getElementById("connection-step-onedrive"));
     assert.equal(document.getElementById("signin-form").hidden, false);
   } finally { dom.window.close(); }
 });
@@ -187,6 +206,58 @@ test("selection actions distinguish Google Photos copies from OneDrive deletion"
   } finally { dom.window.close(); }
 });
 
+test("selecting one picture in a large scan updates selection without rebuilding results", async () => {
+  const files = Array.from({ length: 5000 }, (_, index) => ({
+    id: `photo-${index}`,
+    path: `/Pictures/photo-${index}.jpg`,
+    bytes: 1024 + index,
+    isVideo: false,
+  }));
+  const { dom, document } = setup({ scan: async () => files });
+  try {
+    await settle();
+    document.getElementById("signin-form").dispatchEvent(new dom.window.Event("submit", { cancelable: true }));
+    await settle();
+    document.getElementById("scan-button").click();
+    await settle();
+    const fileKind = document.getElementById("file-kind");
+    fileKind.value = "photos";
+    fileKind.dispatchEvent(new dom.window.Event("change"));
+
+    const list = document.getElementById("video-list");
+    const firstRow = list.firstElementChild;
+    const chart = document.getElementById("storage-pie").firstElementChild;
+    const checkbox = [...list.querySelectorAll('input[type="checkbox"]')]
+      .find((input) => input.getAttribute("aria-label") === "Select /Pictures/photo-0.jpg");
+    const selectedRow = checkbox.closest("tr");
+    const selectionStarted = dom.window.performance.now();
+    checkbox.checked = true;
+    checkbox.dispatchEvent(new dom.window.Event("change"));
+    const selectionElapsed = dom.window.performance.now() - selectionStarted;
+
+    assert.equal(list.firstElementChild, firstRow);
+    assert.equal(checkbox.closest("tr"), selectedRow);
+    assert.equal(document.getElementById("storage-pie").firstElementChild, chart);
+    assert.ok(selectionElapsed < 250, `single-file selection took ${selectionElapsed.toFixed(1)} ms`);
+    assert.equal(document.getElementById("selected-count").textContent, "1 files");
+    assert.equal(document.getElementById("selected-size").textContent, "1.00 KiB");
+    assert.equal(document.getElementById("hidden-selection").textContent, "");
+    assert.equal(document.getElementById("delete-button").disabled, true);
+    assert.equal(document.getElementById("selected-list").childElementCount, 1);
+
+    const review = document.getElementById("selection-review");
+    const opened = new Promise((resolve) => review.addEventListener("toggle", resolve, { once: true }));
+    review.open = true;
+    await opened;
+    assert.match(document.getElementById("selected-list").textContent, /photo-0\.jpg/);
+    checkbox.checked = false;
+    checkbox.dispatchEvent(new dom.window.Event("change"));
+    assert.equal(document.getElementById("selected-count").textContent, "0 files");
+    assert.equal(document.getElementById("selected-size").textContent, "0 B");
+    assert.equal(document.getElementById("selected-list").childElementCount, 0);
+  } finally { dom.window.close(); }
+});
+
 test("Google Photos transfer requires review and explicit start, and reports verification limits", async () => {
   const calls = [];
   let finishTransfer;
@@ -198,7 +269,7 @@ test("Google Photos transfer requires review and explicit start, and reports ver
     failed: [],
   };
   const { dom, document } = setup({
-    connectGooglePhotos: async (id) => calls.push(["connectGoogle", id]),
+    connectGooglePhotos: async (id, secret) => calls.push(["connectGoogle", id, secret]),
     previewTransfer: async (ids, destination) => {
       calls.push(["preview", [...ids], destination]);
       return {
@@ -217,10 +288,19 @@ test("Google Photos transfer requires review and explicit start, and reports ver
   });
   try {
     await settle();
-    document.getElementById("connection-next").click();
+    document.getElementById("signin-form").dispatchEvent(new dom.window.Event("submit", { cancelable: true }));
+    await settle();
     document.getElementById("google-client-id").value = "123456789-test.apps.googleusercontent.com";
+    document.getElementById("google-client-secret").value = "test-client-secret";
+    document.getElementById("google-client-secret").dispatchEvent(new dom.window.Event("input"));
     document.getElementById("google-photos-button").click();
     await settle();
+    assert.deepEqual(calls.find(([kind]) => kind === "connectGoogle"), [
+      "connectGoogle", "123456789-test.apps.googleusercontent.com", "test-client-secret",
+    ]);
+    assert.equal(document.getElementById("google-client-secret").value, "");
+    assert.equal(document.getElementById("connection-wizard").open, false);
+    assert.match(document.getElementById("connection-wizard-status").textContent, /Google Photos connected/);
     assert.match(document.getElementById("copy-description").textContent, /OneDrive originals stay unchanged/);
     document.getElementById("signin-form").dispatchEvent(new dom.window.Event("submit", { cancelable: true }));
     await settle();
@@ -228,10 +308,31 @@ test("Google Photos transfer requires review and explicit start, and reports ver
     await settle();
     document.querySelectorAll('#video-list input[type="checkbox"]')[0].click();
     document.querySelectorAll('#video-list input[type="checkbox"]')[1].click();
-    document.getElementById("photos-destination").value = "album";
-    document.getElementById("photos-destination").dispatchEvent(new dom.window.Event("change"));
+    const destination = document.getElementById("photos-destination");
+    const reviewCopy = document.getElementById("review-transfer");
+    assert.equal(destination.value, "");
+    assert.equal(destination.required, true);
+    assert.match(document.getElementById("photos-destination-hint").textContent, /required.*choose a destination.*enable review copy/i);
+    assert.equal(reviewCopy.disabled, true);
+    destination.value = "library";
+    destination.dispatchEvent(new dom.window.Event("change"));
+    assert.equal(reviewCopy.disabled, false);
+    assert.match(document.getElementById("photos-destination-hint").textContent, /library selected.*select review copy/i);
+    destination.value = "";
+    destination.dispatchEvent(new dom.window.Event("change"));
+    assert.equal(reviewCopy.disabled, true);
+    reviewCopy.disabled = false;
+    reviewCopy.click();
+    await settle();
+    assert.equal(calls.some(([kind]) => kind === "preview"), false);
+    assert.match(document.getElementById("status").textContent, /choose a Google Photos destination/i);
+    assert.equal(reviewCopy.disabled, true);
+    destination.value = "album";
+    destination.dispatchEvent(new dom.window.Event("change"));
+    assert.equal(reviewCopy.disabled, false);
+    assert.match(document.getElementById("photos-destination-hint").textContent, /new album selected.*enter an album title.*select review copy/i);
     document.getElementById("photos-album-title").value = "Vacation";
-    document.getElementById("review-transfer").click();
+    reviewCopy.click();
     await settle();
     assert.equal(document.getElementById("transfer-review").hidden, false);
     assert.match(document.getElementById("transfer-review-files").textContent, /\/one\.mp4/);
@@ -248,6 +349,42 @@ test("Google Photos transfer requires review and explicit start, and reports ver
     await settle();
     assert.match(document.getElementById("transfer-report-list").textContent, /not checksum-verified/);
     assert.equal(calls.some(([kind]) => kind === "delete"), false);
+  } finally { dom.window.close(); }
+});
+
+test("Google Photos connection requires a nonblank secret and updates the button as it is typed", async () => {
+  const calls = [];
+  const { dom, document } = setup({
+    connectGooglePhotos: async (...args) => calls.push(args),
+  });
+  try {
+    await settle();
+    document.getElementById("signin-form").dispatchEvent(new dom.window.Event("submit", { cancelable: true }));
+    await settle();
+
+    const secret = document.getElementById("google-client-secret");
+    const connect = document.getElementById("google-photos-button");
+    document.getElementById("google-client-id").value = "123456789-test.apps.googleusercontent.com";
+    assert.equal(connect.disabled, true);
+    connect.click();
+    assert.equal(calls.length, 0);
+
+    secret.value = "  \t ";
+    secret.dispatchEvent(new dom.window.Event("input"));
+    assert.equal(connect.disabled, true);
+    connect.disabled = false;
+    connect.click();
+    assert.equal(calls.length, 0);
+    assert.match(document.getElementById("google-photos-feedback").textContent, /enter the matching client secret/i);
+    assert.equal(connect.disabled, true);
+
+    secret.value = " test-client-secret ";
+    secret.dispatchEvent(new dom.window.Event("input"));
+    assert.equal(connect.disabled, false);
+    connect.click();
+    await settle();
+    assert.deepEqual(calls, [["123456789-test.apps.googleusercontent.com", "test-client-secret"]]);
+    assert.equal(secret.value, "");
   } finally { dom.window.close(); }
 });
 
@@ -283,6 +420,32 @@ test("invalid Google Photos environment client ID is shown without connecting", 
     assert.match(document.getElementById("google-photos-feedback").textContent, /valid Google OAuth desktop client ID/);
     assert.equal(document.getElementById("google-client-id").value, "");
     assert.equal(connections, 0);
+  } finally { dom.window.close(); }
+});
+
+test("Google Photos callback advances the UI and token-exchange failure clears pending status", async () => {
+  let rejectConnection;
+  const { dom, document, emitProgress } = setup({
+    connectGooglePhotos: () => new Promise((_resolve, reject) => { rejectConnection = reject; }),
+  });
+  try {
+    await settle();
+    document.getElementById("signin-form").dispatchEvent(new dom.window.Event("submit", { cancelable: true }));
+    await settle();
+    document.getElementById("google-client-id").value = "123456789-test.apps.googleusercontent.com";
+    document.getElementById("google-client-secret").value = "test-client-secret";
+    document.getElementById("google-client-secret").dispatchEvent(new dom.window.Event("input"));
+    document.getElementById("google-photos-button").click();
+    await settle();
+    assert.equal(document.getElementById("google-photos-status").textContent, "Complete authorization in your browser...");
+    emitProgress({ type: "google-photos-auth", data: { phase: "token-exchange" } });
+    assert.equal(document.getElementById("google-photos-status").textContent, "Authorization received. Finishing sign-in...");
+    rejectConnection(new Error("Error invoking remote method 'connect-google-photos': Error: Google sign-in failed (invalid_request) (HTTP 400): Example provider detail. Check the OAuth client setup and try again."));
+    await settle();
+    assert.equal(document.getElementById("google-photos-status").textContent, "Not connected");
+    assert.match(document.getElementById("google-photos-feedback").textContent, /invalid_request.*Example provider detail/);
+    assert.doesNotMatch(document.getElementById("google-photos-feedback").textContent, /Error invoking remote method/);
+    assert.equal(document.getElementById("connection-wizard").open, true);
   } finally { dom.window.close(); }
 });
 
@@ -403,12 +566,19 @@ test("dashboard summarizes all scanned files, ignores filters, and tracks deleti
       { id: "o", path: "/archive.zip", bytes: 100, isVideo: false },
     ];
     assert.equal(element("scan-dashboard").hidden, true);
+    assert.equal(element("file-list-heading").hidden, true);
     element("signin-form").dispatchEvent(new dom.window.Event("submit", { cancelable: true }));
     await settle();
     element("scan-button").click();
     await settle();
     assert.equal(element("scan-dashboard").hidden, false);
     assert.equal(element("scan-dashboard").open, true);
+    assert.match(element("scan-dashboard").querySelector("summary").textContent, /all scanned files.*search and filters don't apply/i);
+    assert.equal(element("file-list-heading").hidden, false);
+    assert.equal(element("file-table").getAttribute("aria-labelledby"), "file-list-title");
+    assert.equal(element("file-table").getAttribute("aria-describedby"), "file-list-scope");
+    assert.equal(element("file-list-title").textContent, "Filtered file list");
+    assert.match(element("file-list-scope").textContent, /only files matching the current search and filters/i);
     assert.equal(element("detailed-dashboard").open, false);
     element("detailed-dashboard").querySelector("summary").click();
     assert.equal(element("detailed-dashboard").open, true);
@@ -428,6 +598,7 @@ test("dashboard summarizes all scanned files, ignores filters, and tracks deleti
       ["/video.jpg", "/photo.JPG", "/notes.pdf"]);
     element("filter").value = "video";
     element("filter").dispatchEvent(new dom.window.Event("input"));
+    assert.equal(document.querySelectorAll("#video-list tr").length, 1);
     assert.equal(categoryRows()[1].textContent, "Photos300 B · 1 file · 30%");
     assert.equal(document.querySelector("#extension-chart .chart-row").textContent, ".jpg700 B · 2 files · 70%");
     emitProgress({ type: "deletion", data: { phase: "deleted", completed: 1, total: 1, id: "v", path: "/video.jpg" } });
@@ -438,6 +609,7 @@ test("dashboard summarizes all scanned files, ignores filters, and tracks deleti
     assert.equal(document.querySelector("#extension-chart .chart-row").textContent, ".jpg300 B · 1 file · 50%");
     element("signin-form").dispatchEvent(new dom.window.Event("submit", { cancelable: true }));
     assert.equal(element("scan-dashboard").hidden, true);
+    assert.equal(element("file-list-heading").hidden, true);
     assert.equal(element("category-chart").textContent, "");
     assert.equal(element("detailed-dashboard").open, false);
     assert.equal(element("pie-legend").textContent, "");
@@ -724,7 +896,7 @@ test("copy control displays the current code, reports errors and disables it at 
     dom.window.cleaner.copySignInCode = async () => {};
     element("signin-form").dispatchEvent(new dom.window.Event("submit", { cancelable: true }));
     assert.equal(element("connection-next").disabled, true);
-    assert.equal(element("connection-skip").disabled, true);
+    assert.equal(element("connection-skip-google").disabled, true);
     emitProgress({ type: "signin", data: { message: "Sign in", userCode: "ABC123", expiresAt: Date.now() + 200 } });
     assert.equal(element("device-code").textContent, "ABC123");
     assert.equal(element("copy-code").disabled, false);

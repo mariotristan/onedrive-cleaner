@@ -37,8 +37,10 @@ const service = new CleanerService({
     record: (driveId, entry) => recordHistory(app.getPath("userData"), driveId, entry),
     clear: (driveId) => clearHistory(app.getPath("userData"), driveId),
   },
-  createPhotosClient: (clientId) => new GooglePhotosClient(clientId, {
+  createPhotosClient: (clientId, onAuthProgress, clientSecret) => new GooglePhotosClient(clientId, {
     openExternal: (url) => shell.openExternal(url),
+    onAuthProgress,
+    clientSecret,
   }),
   emit: (type, data) => {
     if (window && !window.isDestroyed()) window.webContents.send("progress", { type, data });
@@ -138,7 +140,7 @@ ipcMain.handle("google-client-id-from-environment", () => googleClientIdFromEnvi
 ipcMain.handle("load-google-client-id", () => loadGoogleClientId(app.getPath("userData")));
 ipcMain.handle("save-google-client-id", (_event, clientId) => saveGoogleClientId(app.getPath("userData"), clientId));
 ipcMain.handle("clear-google-client-id", () => clearGoogleClientId(app.getPath("userData")));
-ipcMain.handle("connect-google-photos", (_event, clientId) => service.connectGooglePhotos(clientId));
+ipcMain.handle("connect-google-photos", (_event, clientId, clientSecret) => service.connectGooglePhotos(clientId, clientSecret));
 ipcMain.handle("cancel-google-photos-signin", () => service.cancelGooglePhotosSignIn());
 ipcMain.handle("disconnect-google-photos", () => service.disconnectGooglePhotos());
 ipcMain.handle("preview-transfer", (_event, ids, destination) => service.previewTransfer(ids, destination));

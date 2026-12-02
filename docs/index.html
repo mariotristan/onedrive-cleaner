@@ -18,7 +18,8 @@
         <nav aria-label="Main navigation">
           <a href="#features">Features</a>
           <a href="#safety">Safety</a>
-          <a href="#roadmap">Planned</a>
+          <a href="#photos">Google Photos</a>
+          <a href="#roadmap">More migration</a>
           <a href="#install">Get started</a>
           <a href="guide.html">Guide</a>
           <a href="https://github.com/mariotristan/onedrive-cleaner">GitHub</a>
@@ -54,11 +55,27 @@
         <p class="intro">See what is taking up space and narrow the list to the files worth a closer look.</p>
         <div class="cards">
           <article class="card"><span class="number">01</span><h3>Find the big files</h3><p>Filter videos, photos, documents and other files, and set a minimum size with a slider or precise MiB value.</p></article>
-          <article class="card"><span class="number">02</span><h3>Look before you delete</h3><p>Preview supported videos in the app or open files in OneDrive. Review your selection, including files hidden by filters.</p></article>
+          <article class="card"><span class="number">02</span><h3>Review before you act</h3><p>Preview supported videos in the app or open files in OneDrive. Review your selection, including files hidden by filters, before deleting or copying media.</p></article>
           <article class="card"><span class="number">03</span><h3>Pick up where you left off</h3><p>Save a scan and reopen it for the same drive without another full scan. Files are checked again before deletion.</p></article>
           <article class="card"><span class="number">04</span><h3>Know what's happening</h3><p>Watch live item and folder counters, abort a scan, and review deleted, failed and skipped files.</p></article>
           <article class="card"><span class="number">05</span><h3>See the bigger picture</h3><p>Filter by chart segment, explore folders and extensions, review possible duplicates and compare local scan history.</p></article>
           <article class="card"><span class="number">06</span><h3>Work your way</h3><p>Use the desktop app on Windows, macOS or Linux, or use the CLI for read-only reports and interactive cleanup.</p></article>
+        </div>
+      </div>
+    </section>
+
+    <section class="soft" id="photos">
+      <div class="wrap split">
+        <div>
+          <span class="eyebrow">Available in the desktop app</span>
+          <h2>Copy media to <em>Google Photos.</em></h2>
+          <p class="intro">Select supported OneDrive photos and videos, choose your Google Photos library or a new album, and review the copy before starting.</p>
+        </div>
+        <div class="card">
+          <span class="number">OPTIONAL CONNECTION</span>
+          <h3>A step-by-step setup</h3>
+          <p>Connect OneDrive first, then optionally set up Google Photos with a Desktop app OAuth client ID and its matching client secret. Copies leave the OneDrive originals unchanged; the app never deletes them as part of a transfer.</p>
+          <p><a href="guide.html#google-photos-migration">Read Google Photos setup and transfer details</a></p>
         </div>
       </div>
     </section>
@@ -97,11 +114,11 @@
     <section id="roadmap">
       <div class="wrap">
         <span class="eyebrow">What's next</span>
-        <h2>Exploring cloud <em>migration.</em></h2>
+        <h2>Exploring more cloud <em>migration.</em></h2>
         <div class="card roadmap-card">
           <span class="number">PROPOSED FEATURE</span>
-          <h3>Move files to another provider</h3>
-          <p>We're exploring migration from OneDrive to alternatives such as Google Drive, Apple iCloud, Amazon S3 and Azure Blob Storage. This is not available yet: provider APIs and feasibility still need investigation, and no release date is promised.</p>
+          <h3>More destinations beyond Google Photos</h3>
+          <p>Google Photos media copying is available in the desktop app. Broader migration from OneDrive to Google Drive, Apple iCloud, Amazon S3 and Azure Blob Storage is still being explored; those destinations are not available yet and no release date is promised.</p>
           <p>The proposal includes transfer progress, verification and explicit confirmation before any OneDrive originals are deleted.</p>
           <a href="https://github.com/mariotristan/onedrive-cleaner/issues/1">Follow the migration feature request</a>
         </div>
@@ -112,11 +129,11 @@
       <div class="wrap">
         <span class="eyebrow">Get started</span>
         <h2>From full drive to <em>clear view.</em></h2>
-        <p class="intro">You'll need a personal Microsoft account and a registered app client ID.</p>
+        <p class="intro">You'll need a personal Microsoft account and a registered app client ID. The desktop app uses a step-by-step setup wizard: OneDrive is required, and Google Photos is optional.</p>
         <ol class="steps">
           <li><strong>Download the installer.</strong> Choose Windows x64, macOS Intel or Apple Silicon, or Linux x64 from the <a href="https://github.com/mariotristan/onedrive-cleaner/releases">releases</a>. Builds are unsigned; macOS builds are not notarized.</li>
           <li><strong>Set up your client ID.</strong> Register an app for personal Microsoft accounts, enable public client flows, and add delegated Microsoft Graph permissions. The desktop app also includes setup help.</li>
-          <li><strong>Connect and scan.</strong> Enter your client ID, optionally choose to remember it on this device, copy the sign-in code, open its paired Microsoft sign-in page and scan your drive.</li>
+          <li><strong>Connect and scan.</strong> Follow the wizard to connect OneDrive, optionally choose to remember its app ID on this device, continue to Google Photos if desired, then copy the sign-in code, open its paired Microsoft sign-in page and scan your drive.</li>
           <li><strong>Review before deleting.</strong> Filter and inspect results, select files, and confirm only when you're ready.</li>
         </ol>
         <div class="actions">

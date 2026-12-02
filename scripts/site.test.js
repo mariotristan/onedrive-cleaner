@@ -39,9 +39,13 @@ test("product page has valid local navigation and bundled assets", () => {
     assert.match(document.getElementById("install").textContent, /Work and school accounts are not supported/);
     assert.match(document.getElementById("features").textContent, /slider.*MiB/i);
     assert.match(document.getElementById("features").textContent, /chart segment/i);
-    assert.match(document.getElementById("install").textContent, /remember it on this device/i);
+    assert.match(document.getElementById("install").textContent, /remember its app ID on this device/i);
+    assert.match(document.getElementById("photos").textContent, /Copy media to Google Photos/i);
+    assert.match(document.getElementById("photos").textContent, /OneDrive originals unchanged/i);
+    assert.match(document.getElementById("install").textContent, /step-by-step setup wizard.*OneDrive is required.*Google Photos is optional/i);
     const roadmap = document.getElementById("roadmap");
-    assert.match(roadmap.textContent, /not available yet/i);
+    assert.match(roadmap.textContent, /Google Photos media copying is available/i);
+    assert.match(roadmap.textContent, /destinations are not available yet/i);
     assert.match(roadmap.textContent, /Google Drive.*iCloud.*Amazon S3.*Azure Blob Storage/);
     assert.equal(roadmap.querySelector("a").href, "https://github.com/mariotristan/onedrive-cleaner/issues/1");
   } finally {

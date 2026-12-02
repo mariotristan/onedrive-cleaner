@@ -128,7 +128,7 @@ class GraphClient {
     }, signal));
   }
 
-  async request(url, method = "GET", signal, ifMatch) {
+  async request(url, method = "GET", signal, ifMatch, { captureLocation = false } = {}) {
     const parsed = new URL(url);
     if (parsed.protocol !== "https:" || parsed.host !== "graph.microsoft.com") {
       throw new Error("Refusing to send credentials to an unexpected API URL.");
@@ -145,13 +145,18 @@ class GraphClient {
           method,
           headers: { Authorization: `Bearer ${this.accessToken}`, ...(ifMatch ? { "If-Match": ifMatch } : {}) },
           signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(60000)]) : AbortSignal.timeout(60000),
-          redirect: "error",
+          redirect: captureLocation ? "manual" : "error",
         });
       } catch (error) {
         if (signal?.aborted) signal.throwIfAborted();
         throw networkError(error, `Microsoft Graph ${method}`);
       }
       signal?.throwIfAborted();
+      if (captureLocation && response.status === 302) {
+        const location = response.headers.get("location");
+        await response.body?.cancel();
+        return location;
+      }
       if (response.ok) return method === "GET" ? await readJson(response, `Microsoft Graph ${method}`, signal) : undefined;
       if (response.status === 401 && !refreshed) {
         await this.refresh(signal);
@@ -179,6 +184,18 @@ class GraphClient {
 
   async get(url, signal) {
     return this.request(url, "GET", signal);
+  }
+
+  async getDownloadUrl(id, signal) {
+    const url = await this.request(
+      `${graph}/me/drive/items/${encodeURIComponent(id)}/content`,
+      "GET",
+      signal,
+      undefined,
+      { captureLocation: true },
+    );
+    if (typeof url !== "string" || !url) throw new Error("Microsoft Graph did not return a file download address.");
+    return url;
   }
 
   async delete(id, ifMatch) {
