@@ -67,6 +67,29 @@ test("Graph deletion sends the supplied version precondition", async () => {
   }
 });
 
+test("Graph download URL retrieval captures only the manual content redirect", async () => {
+  const originalFetch = global.fetch;
+  const client = new GraphClient("client");
+  client.accessToken = "private-token";
+  client.expiresAt = Date.now() + 60000;
+  const signedUrl = "https://example.files.1drv.com/private";
+  const calls = [];
+  try {
+    global.fetch = async (url, options) => {
+      calls.push({ url, options });
+      return new Response(null, { status: 302, headers: { location: signedUrl } });
+    };
+    assert.equal(await client.getDownloadUrl("item/one"), signedUrl);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, "https://graph.microsoft.com/v1.0/me/drive/items/item%2Fone/content");
+    assert.equal(calls[0].options.redirect, "manual");
+    assert.equal(calls[0].options.headers.Authorization, "Bearer private-token");
+    assert.ok(calls.every((call) => call.url !== signedUrl));
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
 test("cancelled traversal discards a late page and does not report completion", async () => {
   const controller = new AbortController();
   const phases = [];
