@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld("cleaner", {
   cancelScan: () => ipcRenderer.invoke("cancel-scan"),
   storage: () => ipcRenderer.invoke("storage"),
   openFile: (id) => ipcRenderer.invoke("open-file", id),
+  openRecycleBin: () => ipcRenderer.invoke("open-recycle-bin"),
   previewOpen: (id) => ipcRenderer.invoke("preview-open", id),
   previewClose: () => ipcRenderer.invoke("preview-close"),
   saveScan: () => ipcRenderer.invoke("save-scan"),

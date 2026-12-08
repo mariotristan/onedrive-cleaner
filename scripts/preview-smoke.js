@@ -63,6 +63,26 @@ app.whenReady().then(async () => {
       video.play().catch(reject);
     })`);
     stream.close();
+    const imageBytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==", "base64");
+    const imageStream = createPreviewStream({
+      fetchImpl: async (_url, options) => {
+        if (options.headers.Range !== `bytes=0-${imageBytes.length - 1}`) throw new Error("Unexpected image range.");
+        return new Response(imageBytes, {
+          status: 206, headers: { "content-range": `bytes 0-${imageBytes.length - 1}/${imageBytes.length}`, "content-length": String(imageBytes.length) },
+        });
+      },
+    });
+    stream = imageStream;
+    const imageUrl = stream.open({ url: "https://fixture.files.1drv.com/synthetic", bytes: imageBytes.length, mimeType: "image/png" });
+    await window.webContents.executeJavaScript(`new Promise((resolve, reject) => {
+      const image = document.createElement('img');
+      image.onload = () => image.naturalWidth === 1 ? resolve() : reject(new Error('Unexpected image dimensions'));
+      image.onerror = () => reject(new Error('Synthetic preview image did not load'));
+      image.src = ${JSON.stringify(imageUrl)};
+      document.body.append(image);
+    })`);
+    stream.close();
+    console.log("Synthetic image loaded through the preview protocol.");
     console.log("Synthetic video played through the preview protocol.");
     clearTimeout(timeout);
     app.quit();

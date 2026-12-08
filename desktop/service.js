@@ -509,18 +509,31 @@ class CleanerService {
   }
 
   async previewFile(id) {
-    return this.run(async () => {
-      const row = this.videos.get(id);
-      if (!this.client || !row || !row.isVideo) throw new Error("Select a video from the current scan.");
-      const item = await this.client.get(`${graph}/me/drive/items/${encodeURIComponent(id)}?$select=id,size,file,folder,package,remoteItem,deleted,@microsoft.graph.downloadUrl`);
-      if (item.id !== id || !item.file || item.folder || item.package || item.remoteItem || item.deleted) {
-        throw new Error("The video is no longer available for preview.");
-      }
-      const extension = row.path.split(".").pop().toLowerCase();
-      const fallback = { mp4: "video/mp4", m4v: "video/mp4", mov: "video/mp4", webm: "video/webm", ogv: "video/ogg" };
-      const mimeType = /^video\/[a-z0-9.+-]+$/i.test(item.file.mimeType || "") ? item.file.mimeType : fallback[extension];
-      return { url: item["@microsoft.graph.downloadUrl"], bytes: item.size, mimeType };
-    });
+    const row = this.videos.get(id);
+    const client = this.client;
+    const extension = row?.path.split(".").pop().toLowerCase();
+    const imageTypes = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", gif: "image/gif", webp: "image/webp", avif: "image/avif", bmp: "image/bmp" };
+    const unsupportedImages = new Set(["heic", "heif", "tif", "tiff", "raw"]);
+    if (this.busy) throw new Error("Another operation is already in progress.");
+    if (!client || !row || (!row.isVideo && !Object.hasOwn(imageTypes, extension) && !unsupportedImages.has(extension))) {
+      throw new Error("Select a supported image or video from the current scan.");
+    }
+    if (!row.isVideo && unsupportedImages.has(extension)) return { unsupported: "format" };
+    const item = await client.get(`${graph}/me/drive/items/${encodeURIComponent(id)}?$select=id,size,file,folder,package,remoteItem,deleted,@microsoft.graph.downloadUrl`);
+    if (client !== this.client || this.videos.get(id) !== row) throw new Error("The scan changed while opening the preview.");
+    if (item.id !== id || !item.file || item.folder || item.package || item.remoteItem || item.deleted) {
+      throw new Error("The file is no longer available for preview.");
+    }
+    const fallback = { mp4: "video/mp4", m4v: "video/mp4", mov: "video/mp4", webm: "video/webm", ogv: "video/ogg" };
+    const mimeType = row.isVideo
+      ? (/^video\/[a-z0-9.+-]+$/i.test(item.file.mimeType || "") ? item.file.mimeType : fallback[extension])
+      : imageTypes[extension];
+    const annotation = item["@microsoft.graph.downloadUrl"];
+    const url = annotation == null || (typeof annotation === "string" && !annotation.trim())
+      ? await client.getDownloadUrl(id)
+      : annotation;
+    if (client !== this.client || this.videos.get(id) !== row) throw new Error("The scan changed while opening the preview.");
+    return { url: validateDownloadUrl(url), bytes: item.size, mimeType };
   }
 
   protection() {

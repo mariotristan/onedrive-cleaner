@@ -17,6 +17,52 @@ const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 
+test("recycle-bin action confirms before opening only the OneDrive website", async () => {
+  const { createRequire } = require("node:module");
+  const vm = require("node:vm");
+  const localRequire = createRequire(path.join(__dirname, "main.js"));
+  const handlers = new Map();
+  const opened = [];
+  let prompt;
+  let response = 0;
+  let browserError = false;
+  let service;
+  class TestService extends CleanerService {
+    constructor(options) { super(options); service = this; }
+  }
+  const electron = {
+    app: { whenReady: () => ({ then() {} }), on() {} },
+    ipcMain: { handle: (name, handler) => handlers.set(name, handler) },
+    protocol: { registerSchemesAsPrivileged() {} },
+    powerSaveBlocker: {},
+    dialog: { showMessageBox: async (_window, options) => { prompt = options; return { response }; } },
+    shell: { openExternal: async (url) => {
+      if (browserError) throw new Error("Browser failed");
+      opened.push(url);
+    } },
+  };
+  vm.runInNewContext(await fs.readFile(path.join(__dirname, "main.js"), "utf8"), {
+    __dirname,
+    require: (name) => name === "electron" ? electron : name === "./service" ? { CleanerService: TestService } :
+      name === "./system-ca" ? { enableSystemCertificates() {} } : localRequire(name),
+  });
+  const open = handlers.get("open-recycle-bin");
+  await assert.rejects(open(), /Connect your OneDrive account/);
+  service.client = { get() { throw new Error("No Graph requests expected"); }, request() { throw new Error("No destructive requests expected"); } };
+  assert.equal(await open(), false);
+  assert.deepEqual(opened, []);
+  assert.equal(prompt.defaultId, 0);
+  assert.equal(prompt.cancelId, 0);
+  assert.match(prompt.message, /permanently deletes all items.*cannot be undone/);
+  assert.match(prompt.detail, /count and total size are unavailable/);
+  response = 1;
+  assert.equal(await open(), true);
+  assert.deepEqual(opened, ["https://onedrive.live.com/?qt=recyclebin"]);
+  browserError = true;
+  await assert.rejects(open(), /Browser failed/);
+  assert.equal(service.busy, false);
+});
+
 test("remembered app ID is validated, restored, updated and removed", async (t) => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "cleaner-id-"));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
@@ -498,10 +544,12 @@ test("video preview streams only validated Microsoft URLs with bounded ranges an
   assert.equal((await stream.handle(new Request(url))).status, 404);
   assert.deepEqual(errors, []);
 
-  const failed = createPreviewStream({ fetchImpl: async () => new Response(null, { status: 302, headers: { location: "https://attacker.test/" } }), onError: (message) => errors.push(message) });
+  let errorUrl;
+  const failed = createPreviewStream({ fetchImpl: async () => new Response(null, { status: 302, headers: { location: "https://attacker.test/" } }), onError: (message, url) => { errors.push(message); errorUrl = url; } });
   const failedUrl = failed.open({ url: "https://example.files.1drv.com/path?secret=hidden", bytes: 4, mimeType: "video/mp4" });
   assert.equal((await failed.handle(new Request(failedUrl))).status, 502);
   assert.doesNotMatch(errors[0], /secret|attacker/);
+  assert.equal(errorUrl, failedUrl);
 
   let requested;
   const large = createPreviewStream({ fetchImpl: async (_url, options) => {
@@ -516,16 +564,100 @@ test("video preview streams only validated Microsoft URLs with bounded ranges an
   large.close();
 });
 
-test("preview metadata is restricted to current scanned videos", async () => {
+test("preview metadata is restricted to current scanned media", async () => {
   const { service } = fixture();
   await service.signIn(clientId);
   await service.scan();
-  await assert.rejects(service.previewFile("other"), /Select a video/);
-  service.client.get = async () => ({
-    id: "one", size: 42, file: { mimeType: "video/mp4" },
+  await assert.rejects(service.previewFile("missing"), /Select a supported image or video/);
+  service.client.get = async (url) => ({
+    id: url.includes("/items/other?") ? "other" : "one", size: 42, file: { mimeType: "video/mp4" },
     "@microsoft.graph.downloadUrl": "https://example.files.1drv.com/private",
   });
   assert.deepEqual(await service.previewFile("one"), { url: "https://example.files.1drv.com/private", bytes: 42, mimeType: "video/mp4" });
+  assert.deepEqual(await service.previewFile("other"), { url: "https://example.files.1drv.com/private", bytes: 42, mimeType: "image/jpeg" });
+  service.videos.set("doc", { id: "doc", path: "/note.txt", isVideo: false });
+  await assert.rejects(service.previewFile("doc"), /Select a supported image or video/);
+  service.videos.set("heic", { id: "heic", path: "/photo.heic", isVideo: false });
+  assert.deepEqual(await service.previewFile("heic"), { unsupported: "format" });
+
+  let finish;
+  service.client.get = () => new Promise((resolve) => { finish = resolve; });
+  const pending = service.previewFile("other");
+  assert.equal(service.busy, false);
+  service.videos.clear();
+  finish({ id: "other", size: 42, file: {}, "@microsoft.graph.downloadUrl": "https://example.files.1drv.com/private" });
+  await assert.rejects(pending, /scan changed/);
+});
+
+test("image preview streams bounded content and rejects unsupported, oversized, or invalid responses", async () => {
+  const requests = [];
+  const errors = [];
+  const stream = createPreviewStream({
+    fetchImpl: async (url, options) => {
+      requests.push({ url, options });
+      return new Response(new Uint8Array([1, 2, 3, 4]), {
+        status: 206, headers: { "content-range": "bytes 0-3/4", "content-length": "4" },
+      });
+    },
+    onError: (message) => errors.push(message),
+  });
+  const source = "https://example.files.1drv.com/photo?secret=hidden";
+  assert.throws(() => stream.open({ url: source, bytes: 4, mimeType: "image/svg+xml" }), /not supported/);
+  assert.throws(() => stream.open({ url: source, bytes: 8 * 1024 * 1024 + 1, mimeType: "image/jpeg" }), /larger than 8 MiB/);
+  const url = stream.open({ url: source, bytes: 4, mimeType: "image/jpeg" });
+  assert.match(url, /^cleaner-preview:\/\/image\//);
+  assert.doesNotMatch(url, /secret|1drv/);
+  const response = await stream.handle(new Request(url));
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("content-type"), "image/jpeg");
+  assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+  assert.deepEqual([...new Uint8Array(await response.arrayBuffer())], [1, 2, 3, 4]);
+  assert.equal(requests[0].options.headers.Range, "bytes=0-3");
+  assert.equal(requests[0].options.redirect, "manual");
+  stream.close();
+  assert.equal((await stream.handle(new Request(url))).status, 404);
+  assert.deepEqual(errors, []);
+
+  const bad = createPreviewStream({
+    fetchImpl: async () => new Response(new Uint8Array([1, 2, 3, 4, 5]), {
+      status: 206, headers: { "content-range": "bytes 0-3/4", "content-length": "4" },
+    }),
+  });
+  const badUrl = bad.open({ url: source, bytes: 4, mimeType: "image/png" });
+  await assert.rejects((await bad.handle(new Request(badUrl))).arrayBuffer(), /exceeded/);
+  bad.close();
+});
+
+test("media preview resolves a missing download annotation via a validated Graph redirect", async () => {
+  const { service } = fixture();
+  await service.signIn(clientId);
+  await service.scan();
+  const requested = [];
+  service.client.get = async (url) => {
+    const id = url.includes("/items/other?") ? "other" : "one";
+    return { id, size: 42, file: { mimeType: id === "one" ? "video/mp4" : "image/jpeg" } };
+  };
+  service.client.getDownloadUrl = async (id) => {
+    requested.push(id);
+    return `https://example.files.1drv.com/${id}?secret=private`;
+  };
+  assert.equal((await service.previewFile("one")).url, "https://example.files.1drv.com/one?secret=private");
+  assert.equal((await service.previewFile("other")).url, "https://example.files.1drv.com/other?secret=private");
+  assert.deepEqual(requested, ["one", "other"]);
+  service.client.get = async () => ({ id: "other", size: 42, file: {}, "@microsoft.graph.downloadUrl": " " });
+  assert.equal((await service.previewFile("other")).url, "https://example.files.1drv.com/other?secret=private");
+  service.client.getDownloadUrl = async () => "https://attacker.example/file";
+  await assert.rejects(service.previewFile("other"), /unsupported download address/);
+  service.client.getDownloadUrl = async () => { throw new Error("Graph redirect failed"); };
+  await assert.rejects(service.previewFile("other"), /Graph redirect failed/);
+
+  let finish;
+  service.client.getDownloadUrl = () => new Promise((resolve) => { finish = resolve; });
+  const pending = service.previewFile("other");
+  await new Promise(setImmediate);
+  service.videos.clear();
+  finish("https://example.files.1drv.com/other");
+  await assert.rejects(pending, /scan changed/);
 });
 
 test("desktop scans every file type but excludes folders and shortcuts", async () => {

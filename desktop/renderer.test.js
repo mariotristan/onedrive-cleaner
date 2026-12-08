@@ -28,6 +28,8 @@ function setup(overrides = {}) {
     transfer: async () => ({ uploaded: [], skipped: [], failed: [] }),
     retryTransfer: async () => ({ uploaded: [], skipped: [], failed: [] }),
     cancelTransfer: async () => {},
+    previewOpen: async (id) => ({ url: `cleaner-preview://video/${id}` }),
+    previewClose: async () => {},
     protection: async () => ({ available: [], protected: [] }),
     history: async () => ({ entries: [], error: null }),
     openSignIn: async () => {},
@@ -124,10 +126,16 @@ test("protected folder controls and aggregate history surface errors and updates
   } finally { dom.window.close(); }
 });
 
-test("video preview opens in app and closes without selecting the file", async () => {
+test("selecting media previews it without disrupting multi-selection", async () => {
   let closed = 0;
+  const opened = [];
   const { dom, document, emitProgress } = setup({
-    previewOpen: async () => "cleaner-preview://video/example",
+    scan: async () => [
+      { id: "video", path: "/video.mp4", bytes: 42, isVideo: true },
+      { id: "image", path: "/image.jpg", bytes: 20, isVideo: false },
+      { id: "doc", path: "/note.txt", bytes: 10, isVideo: false },
+    ],
+    previewOpen: async (id) => { opened.push(id); return { url: `cleaner-preview://${id === "video" ? "video" : "image"}/${id}` }; },
     previewClose: async () => { closed += 1; },
   });
   try {
@@ -136,18 +144,237 @@ test("video preview opens in app and closes without selecting the file", async (
     await settle();
     document.getElementById("scan-button").click();
     await settle();
-    document.querySelector('button[aria-label="Preview /one.mp4"]').click();
+    document.getElementById("file-kind").value = "all";
+    document.getElementById("file-kind").dispatchEvent(new dom.window.Event("change"));
+    document.querySelector('input[aria-label="Select /video.mp4"]').click();
     await settle();
     assert.equal(document.getElementById("preview-panel").hidden, false);
-    assert.equal(document.querySelector("#preview-player video").getAttribute("src"), "cleaner-preview://video/example");
-    assert.match(document.getElementById("selected-count").textContent, /^0 files/);
-    emitProgress({ type: "preview-error", data: { message: "Preview unavailable." } });
+    assert.equal(document.querySelector("#preview-player video").getAttribute("src"), "cleaner-preview://video/video");
+    document.querySelector('input[aria-label="Select /note.txt"]').click();
+    await settle();
+    assert.deepEqual(opened, ["video"]);
+    assert.ok(document.querySelector("#preview-player video"));
+    document.querySelector('input[aria-label="Select /image.jpg"]').click();
+    await settle();
+    assert.deepEqual(opened, ["video", "image"]);
+    assert.equal(document.querySelector("#preview-player img").getAttribute("src"), "cleaner-preview://image/image");
+    assert.equal(document.querySelector("#preview-player img").getAttribute("alt"), "Preview of /image.jpg");
+    assert.match(document.getElementById("selected-count").textContent, /^3 files/);
+    document.querySelector("#preview-player img").dispatchEvent(new dom.window.Event("error"));
+    assert.match(document.getElementById("preview-feedback").textContent, /could not be displayed/);
+    emitProgress({ type: "preview-error", data: { message: "Preview unavailable.", url: "cleaner-preview://image/image" } });
     assert.match(document.getElementById("preview-feedback").textContent, /unavailable/);
     document.getElementById("preview-close").click();
     await settle();
     assert.equal(closed, 1);
     assert.equal(document.getElementById("preview-panel").hidden, true);
+    assert.equal(document.getElementById("selected-count").textContent, "3 files");
+    assert.equal(document.querySelector("#preview-player img"), null);
+    assert.equal(document.querySelector('button[aria-label^="Preview "]'), null);
+  } finally { dom.window.close(); }
+});
+
+test("preview races, bulk selection, errors and cleanup preserve selection safely", async () => {
+  const pending = new Map();
+  let closed = 0;
+  const { dom, document } = setup({
+    previewOpen: (id) => new Promise((resolve, reject) => pending.set(id, { resolve, reject })),
+    previewClose: async () => { closed += 1; },
+  });
+  try {
+    await settle();
+    document.getElementById("signin-form").dispatchEvent(new dom.window.Event("submit", { cancelable: true }));
+    await settle();
+    document.getElementById("scan-button").click();
+    await settle();
+    const first = document.querySelector('input[aria-label="Select /one.mp4"]');
+    const second = document.querySelector('input[aria-label="Select /two.mov"]');
+    first.click();
+    second.click();
+    pending.get("one").resolve({ url: "cleaner-preview://video/old" });
+    await settle();
     assert.equal(document.querySelector("#preview-player video"), null);
+    pending.get("two").reject(new Error("network unavailable"));
+    await settle();
+    assert.match(document.getElementById("preview-feedback").textContent, /network unavailable/);
+    second.click();
+    await settle();
+    assert.equal(closed, 1);
+    assert.equal(document.getElementById("preview-panel").hidden, true);
+    document.getElementById("clear-selection").click();
+    document.getElementById("select-visible").click();
+    await settle();
+    assert.equal(pending.size, 2);
+    assert.equal(document.getElementById("selected-count").textContent, "2 files");
+    document.getElementById("clear-selection").click();
+    first.click();
+    document.getElementById("clear-selection").click();
+    pending.get("one").resolve({ url: "cleaner-preview://video/late" });
+    await settle();
+    assert.equal(document.getElementById("preview-panel").hidden, true);
+    assert.equal(document.querySelector("#preview-player video"), null);
+    assert.equal(closed, 2);
+  } finally { dom.window.close(); }
+});
+
+test("starting a scan or deletion discards pending previews", async () => {
+  let resolvePreview;
+  const { dom, document } = setup({
+    previewOpen: () => new Promise((resolve) => { resolvePreview = resolve; }),
+  });
+  try {
+    await settle();
+    document.getElementById("signin-form").dispatchEvent(new dom.window.Event("submit", { cancelable: true }));
+    await settle();
+    document.getElementById("scan-button").click();
+    await settle();
+    document.querySelector('input[aria-label="Select /one.mp4"]').click();
+    document.getElementById("scan-button").click();
+    resolvePreview({ url: "cleaner-preview://video/stale-scan" });
+    await settle();
+    assert.equal(document.getElementById("preview-panel").hidden, true);
+    assert.equal(document.querySelector("#preview-player video"), null);
+    document.querySelector('input[aria-label="Select /one.mp4"]').click();
+    const confirmation = document.getElementById("confirmation");
+    confirmation.value = "DELETE";
+    confirmation.dispatchEvent(new dom.window.Event("input"));
+    document.getElementById("delete-button").click();
+    resolvePreview({ url: "cleaner-preview://video/stale-delete" });
+    await settle();
+    assert.equal(document.getElementById("preview-panel").hidden, true);
+    assert.equal(document.querySelector("#preview-player video"), null);
+  } finally { dom.window.close(); }
+});
+
+test("preview loading lasts through image decode and ignores stale media events", async () => {
+  const { dom, document, emitProgress } = setup({
+    scan: async () => [
+      { id: "image", path: "/image.jpg", bytes: 42, isVideo: false },
+      { id: "video", path: "/video.mp4", bytes: 42, isVideo: true },
+    ],
+    previewOpen: async (id) => ({ url: `cleaner-preview://${id}/${id}` }),
+  });
+  try {
+    await settle();
+    document.getElementById("signin-form").dispatchEvent(new dom.window.Event("submit", { cancelable: true }));
+    await settle();
+    document.getElementById("scan-button").click();
+    await settle();
+    document.getElementById("file-kind").value = "all";
+    document.getElementById("file-kind").dispatchEvent(new dom.window.Event("change"));
+    document.querySelector('input[aria-label="Select /image.jpg"]').click();
+    await settle();
+    const loading = document.getElementById("preview-loading");
+    const player = document.getElementById("preview-player");
+    const image = player.querySelector("img");
+    assert.equal(loading.hidden, false);
+    assert.equal(player.getAttribute("aria-busy"), "true");
+    assert.equal(image.hidden, true);
+    let finishDecode;
+    image.decode = () => new Promise((resolve) => { finishDecode = resolve; });
+    image.dispatchEvent(new dom.window.Event("load"));
+    await settle();
+    assert.equal(loading.hidden, false);
+    finishDecode();
+    await settle();
+    assert.equal(loading.hidden, true);
+    assert.equal(image.hidden, false);
+    assert.equal(player.getAttribute("aria-busy"), "false");
+    assert.equal(document.getElementById("preview-feedback").textContent, "");
+    document.querySelector('input[aria-label="Select /video.mp4"]').click();
+    await settle();
+    assert.equal(loading.hidden, false);
+    image.dispatchEvent(new dom.window.Event("error"));
+    emitProgress({ type: "preview-error", data: { url: "cleaner-preview://image/image", message: "Old network failure" } });
+    assert.equal(document.getElementById("preview-feedback").textContent, "Loading preview...");
+    player.querySelector("video").dispatchEvent(new dom.window.Event("loadedmetadata"));
+    await settle();
+    assert.equal(loading.hidden, true);
+    assert.equal(document.getElementById("preview-feedback").textContent, "");
+    document.querySelector('input[aria-label="Select /image.jpg"]').click();
+    document.querySelector('input[aria-label="Select /image.jpg"]').click();
+    await settle();
+    const newImage = player.querySelector("img");
+    let finishStaleDecode;
+    newImage.decode = () => new Promise((resolve) => { finishStaleDecode = resolve; });
+    newImage.dispatchEvent(new dom.window.Event("load"));
+    document.querySelector('input[aria-label="Select /video.mp4"]').click();
+    document.querySelector('input[aria-label="Select /video.mp4"]').click();
+    await settle();
+    finishStaleDecode();
+    await settle();
+    assert.equal(loading.hidden, false);
+    assert.equal(document.getElementById("preview-feedback").textContent, "Loading preview...");
+    emitProgress({ type: "preview-error", data: { url: "cleaner-preview://video/video", message: "Network failed" } });
+    assert.equal(loading.hidden, true);
+    assert.equal(document.getElementById("preview-feedback").textContent, "Network failed");
+    player.querySelector("video").dispatchEvent(new dom.window.Event("loadedmetadata"));
+    assert.equal(document.getElementById("preview-feedback").textContent, "Network failed");
+    document.getElementById("preview-close").click();
+    assert.equal(loading.hidden, true);
+    assert.equal(player.getAttribute("aria-busy"), "false");
+  } finally { dom.window.close(); }
+});
+
+test("unsupported preview formats and sizes show a local placeholder, not a network error", async () => {
+  const opened = [];
+  const { dom, document } = setup({
+    scan: async () => [
+      { id: "format", path: "/image.heic", bytes: 42, isVideo: false },
+      { id: "size", path: "/large.jpg", bytes: 9 * 1024 * 1024, isVideo: false },
+      { id: "network", path: "/network.png", bytes: 42, isVideo: false },
+    ],
+    previewOpen: async (id) => {
+      if (id === "network") throw new Error("Network unavailable");
+      return { unsupported: id };
+    },
+    openFile: async (id) => { opened.push(id); },
+  });
+  try {
+    await settle();
+    document.getElementById("signin-form").dispatchEvent(new dom.window.Event("submit", { cancelable: true }));
+    await settle();
+    document.getElementById("scan-button").click();
+    await settle();
+    document.getElementById("file-kind").value = "all";
+    document.getElementById("file-kind").dispatchEvent(new dom.window.Event("change"));
+    for (const [path, reason] of [["/image.heic", /format is not supported/], ["/large.jpg", /larger than 8 MiB/]]) {
+      document.querySelector(`input[aria-label="Select ${path}"]`).click();
+      await settle();
+      assert.match(document.querySelector(".preview-unsupported").textContent, /Not supported/);
+      assert.match(document.getElementById("preview-feedback").textContent, reason);
+      assert.equal(document.getElementById("preview-loading").hidden, true);
+      document.querySelector(".preview-unsupported button").click();
+      await settle();
+    }
+    assert.deepEqual(opened, ["format", "size"]);
+    document.querySelector('input[aria-label="Select /network.png"]').click();
+    await settle();
+    assert.equal(document.querySelector(".preview-unsupported"), null);
+    assert.match(document.getElementById("preview-feedback").textContent, /Network unavailable/);
+    assert.equal(document.getElementById("preview-loading").hidden, true);
+    document.getElementById("preview-close").click();
+    assert.equal(document.getElementById("preview-feedback").textContent, "");
+  } finally { dom.window.close(); }
+});
+
+test("preview close failures are visible and do not clear selected files", async () => {
+  const { dom, document } = setup({
+    previewClose: async () => { throw new Error("close failed"); },
+  });
+  try {
+    await settle();
+    document.getElementById("signin-form").dispatchEvent(new dom.window.Event("submit", { cancelable: true }));
+    await settle();
+    document.getElementById("scan-button").click();
+    await settle();
+    document.querySelector('input[aria-label="Select /one.mp4"]').click();
+    await settle();
+    document.getElementById("preview-close").click();
+    await settle();
+    assert.match(document.getElementById("status").textContent, /Could not close preview: close failed/);
+    assert.equal(document.getElementById("preview-panel").hidden, true);
+    assert.equal(document.getElementById("selected-count").textContent, "1 files");
   } finally { dom.window.close(); }
 });
 
@@ -554,6 +781,116 @@ test("failed sign-in never saves the app ID", async () => {
   } finally { dom.window.close(); }
 });
 
+test("results tabs support keyboard navigation and preserve filters, selection and preview", async () => {
+  const { dom, document } = setup({
+    scan: async () => [
+      { id: "one", path: "/one.mp4", bytes: 42, isVideo: true, sha1: "a".repeat(40) },
+      { id: "two", path: "/two.mov", bytes: 42, isVideo: true, sha1: "a".repeat(40) },
+    ],
+  });
+  const get = (id) => document.getElementById(id);
+  const key = (id, value) => get(id).dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: value, bubbles: true, cancelable: true }));
+  try {
+    await settle();
+    assert.equal(get("files-tab").getAttribute("aria-selected"), "true");
+    assert.equal(get("dashboard-tab").disabled, true);
+    key("files-tab", "Home");
+    assert.equal(document.activeElement, get("files-tab"));
+    get("signin-form").dispatchEvent(new dom.window.Event("submit", { cancelable: true }));
+    await settle();
+    get("scan-button").click();
+    await settle();
+    assert.equal(get("dashboard-tab").disabled, false);
+    assert.equal(get("files-panel").hidden, false);
+    assert.equal(get("dashboard-tab").getAttribute("aria-controls"), "scan-dashboard");
+    assert.equal(get("scan-dashboard").getAttribute("aria-labelledby"), "dashboard-tab");
+    assert.equal(get("files-panel").getAttribute("role"), "tabpanel");
+    document.querySelector('input[aria-label="Select /one.mp4"]').click();
+    await settle();
+    const preview = document.querySelector("#preview-player video");
+    get("filter").value = "one";
+    get("filter").dispatchEvent(new dom.window.Event("input"));
+    key("files-tab", "ArrowLeft");
+    assert.equal(document.activeElement, get("dashboard-tab"));
+    assert.equal(get("dashboard-tab").getAttribute("aria-selected"), "true");
+    assert.equal(get("dashboard-tab").tabIndex, 0);
+    assert.equal(get("files-tab").tabIndex, -1);
+    assert.equal(get("files-panel").hidden, true);
+    assert.equal(get("scan-dashboard").hidden, false);
+    assert.equal(get("selected-count").textContent, "1 files");
+    assert.equal(document.querySelector("#preview-player video"), preview);
+    key("dashboard-tab", "End");
+    assert.equal(document.activeElement, get("files-tab"));
+    assert.equal(get("files-panel").hidden, false);
+    assert.equal(get("filter").value, "one");
+    assert.equal(document.querySelector('input[aria-label="Select /one.mp4"]').checked, true);
+    key("files-tab", "ArrowRight");
+    key("dashboard-tab", "ArrowRight");
+    assert.equal(get("files-tab").getAttribute("aria-selected"), "true");
+    key("files-tab", "Home");
+    assert.equal(get("show-duplicates").disabled, false);
+    get("show-duplicates").click();
+    assert.equal(get("files-tab").getAttribute("aria-selected"), "true");
+    assert.equal(get("quick-filter").value, "duplicates");
+    get("dashboard-tab").click();
+    document.querySelector('#pie-legend button[data-category="videos"]').click();
+    assert.equal(get("files-panel").hidden, false);
+    assert.equal(get("file-kind").value, "videos");
+    assert.equal(get("selected-count").textContent, "1 files");
+    get("dashboard-tab").click();
+    get("scan-button").click();
+    assert.equal(get("dashboard-tab").disabled, true);
+    assert.equal(get("files-tab").getAttribute("aria-selected"), "true");
+    assert.equal(get("scan-live").hidden, false);
+    await settle();
+    assert.equal(get("files-panel").hidden, false);
+  } finally { dom.window.close(); }
+});
+
+test("recycle-bin web option reports cancellation and browser errors without changing selections", async () => {
+  let outcome = false;
+  let opened = 0;
+  const { dom, document } = setup({
+    openRecycleBin: async () => {
+      opened += 1;
+      if (outcome instanceof Error) throw outcome;
+      return outcome;
+    },
+  });
+  const get = (id) => document.getElementById(id);
+  try {
+    await settle();
+    assert.equal(get("empty-recycle-bin").disabled, true);
+    get("signin-form").dispatchEvent(new dom.window.Event("submit", { cancelable: true }));
+    await settle();
+    assert.equal(get("empty-recycle-bin").disabled, false);
+    get("scan-button").click();
+    await settle();
+    document.querySelector('input[aria-label="Select /one.mp4"]').click();
+    await settle();
+    const preview = document.querySelector("#preview-player video");
+    for (const [result, message] of [
+      [false, /Cancelled.*Nothing was emptied/],
+      [true, /Nothing was emptied by this app/],
+      [new Error("Browser unavailable"), /Could not open.*Browser unavailable/],
+    ]) {
+      outcome = result;
+      get("empty-recycle-bin").click();
+      assert.equal(get("empty-recycle-bin").disabled, true);
+      await settle();
+      assert.match(get("recycle-bin-feedback").textContent, message);
+      assert.equal(get("empty-recycle-bin").disabled, false);
+      assert.equal(get("selected-count").textContent, "1 files");
+      assert.equal(document.querySelector("#preview-player video"), preview);
+    }
+    assert.equal(opened, 3);
+    assert.match(get("recycle-bin-hint").textContent, /cannot be undone/);
+    get("signin-form").dispatchEvent(new dom.window.Event("submit", { cancelable: true }));
+    assert.equal(get("recycle-bin-feedback").textContent, "");
+    await settle();
+  } finally { dom.window.close(); }
+});
+
 test("dashboard summarizes all scanned files, ignores filters, and tracks deletions", async () => {
   const { dom, document, emitProgress } = setup();
   await settle();
@@ -571,9 +908,10 @@ test("dashboard summarizes all scanned files, ignores filters, and tracks deleti
     await settle();
     element("scan-button").click();
     await settle();
+    assert.equal(element("scan-dashboard").hidden, true);
+    element("dashboard-tab").click();
     assert.equal(element("scan-dashboard").hidden, false);
-    assert.equal(element("scan-dashboard").open, true);
-    assert.match(element("scan-dashboard").querySelector("summary").textContent, /all scanned files.*search and filters don't apply/i);
+    assert.match(element("scan-dashboard").querySelector(".caption").textContent, /all scanned files.*search and filters don't apply/i);
     assert.equal(element("file-list-heading").hidden, false);
     assert.equal(element("file-table").getAttribute("aria-labelledby"), "file-list-title");
     assert.equal(element("file-table").getAttribute("aria-describedby"), "file-list-scope");
@@ -702,6 +1040,7 @@ test("minimum-size slider and precise MiB input filter files and preserve deleti
     assert.equal(slider.max, "3145728");
     assert.equal(element("min-size-range").textContent, "0 B – 3.00 MiB");
     document.querySelector('#video-list input[aria-label="Select /small.mp4"]').click();
+    await settle();
     element("confirmation").value = "DELETE";
     input.value = "0.5";
     input.dispatchEvent(new dom.window.Event("input"));
@@ -784,6 +1123,7 @@ test("dashboard handles saved, empty and zero-byte scans and clears when a scan 
     ], createdAt: "2020-01-01T00:00:00Z" });
     element("load-scan").click();
     await settle();
+    element("dashboard-tab").click();
     assert.equal(element("scan-dashboard").hidden, false);
     assert.match(element("category-chart").textContent, /Documents0 B · 1 file · 0%/);
     assert.equal(element("min-size-slider").disabled, true);

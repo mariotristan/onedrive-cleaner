@@ -5,6 +5,41 @@ const path = require("node:path");
 const { JSDOM } = require("jsdom");
 const { createIcon } = require("../desktop/icon");
 
+test("development launcher uses branded macOS bundles and direct Electron elsewhere", () => {
+  const vm = require("node:vm");
+  const root = path.join(__dirname, "..");
+  const script = fs.readFileSync(path.join(__dirname, "start.js"), "utf8");
+  for (const [platform, arch, directory] of [
+    ["darwin", "x64", "mac"], ["darwin", "arm64", "mac-arm64"], ["win32", "x64"], ["linux", "x64"],
+  ]) {
+    const builds = [];
+    let launched;
+    const mockedRequire = (name) => {
+      if (name === "electron") return "/synthetic/electron";
+      if (name === "node:child_process") return {
+        spawnSync: (_executable, args) => { builds.push(args); return { status: 0 }; },
+        spawn: (executable, args) => { launched = { executable, args }; return { on() {} }; },
+      };
+      return require(name);
+    };
+    mockedRequire.resolve = require.resolve;
+    vm.runInNewContext(script, {
+      require: mockedRequire, __dirname, console,
+      process: { platform, arch, execPath: process.execPath, exit() { throw new Error("Unexpected launcher exit"); } },
+    });
+    if (platform === "darwin") {
+      assert.equal(builds.length, 2);
+      assert.ok(builds[1].includes(`--${arch}`));
+      assert.equal(launched.executable, path.join(root, "build", "dev", directory, "OneDrive File Cleaner.app", "Contents", "MacOS", "OneDrive File Cleaner"));
+      assert.equal(launched.args.length, 0);
+    } else {
+      assert.equal(builds.length, 0);
+      assert.equal(launched.executable, "/synthetic/electron");
+      assert.equal(launched.args[0], root);
+    }
+  }
+});
+
 test("desktop and website branding use the generated icon", () => {
   const root = path.join(__dirname, "..");
   const icon = createIcon(256);

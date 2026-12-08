@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src cleaner-preview:; connect-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' cleaner-preview:; media-src cleaner-preview:; connect-src 'none'">
   <title>OneDrive File Cleaner</title>
   <link rel="stylesheet" href="style.css">
   <script src="renderer.js" defer></script>
@@ -154,6 +154,9 @@
         <meter id="quota-meter" min="0" max="100" value="0" aria-label="OneDrive storage used" hidden></meter>
         <strong id="potential-space">Selected file size total: 0 B</strong>
         <p class="caption">Personal Microsoft storage may include other services. Selected size is an estimate; recycle-bin and quota changes may differ.</p>
+        <button id="empty-recycle-bin" class="button" type="button" aria-describedby="recycle-bin-hint" disabled>Empty recycle bin in OneDrive web...</button>
+        <p id="recycle-bin-hint" class="caption">The app cannot empty or count your personal OneDrive recycle bin through Microsoft Graph. Review and confirm in OneDrive web. Emptying permanently deletes all recycled items, not just files deleted here, and cannot be undone. Check that the browser uses the same account.</p>
+        <p id="recycle-bin-feedback" class="caption" role="status"></p>
         <h2>Scan summary</h2>
         <dl class="summary">
           <div><dt>Files found</dt><dd id="video-count">—</dd></div>
@@ -197,13 +200,12 @@
         <progress id="progress" aria-label="Operation progress" hidden></progress>
       </div>
 
+      <div class="results-tabs" role="tablist" aria-label="Scan results">
+        <button id="dashboard-tab" class="results-tab" type="button" role="tab" aria-controls="scan-dashboard" aria-selected="false" tabindex="-1" disabled>Scan dashboard</button>
+        <button id="files-tab" class="results-tab" type="button" role="tab" aria-controls="files-panel" aria-selected="true">Filtered file list</button>
+      </div>
+      <div class="results-layout">
       <div class="table-wrap">
-        <section id="preview-panel" class="preview-panel" aria-labelledby="preview-title" hidden>
-          <div class="preview-heading"><h3 id="preview-title">Video preview</h3><button id="preview-close" class="button" type="button">Close preview</button></div>
-          <p class="caption">Streaming uses network data. Some formats or codecs may not play; open the file in OneDrive instead.</p>
-          <p id="preview-feedback" class="caption" role="status"></p>
-          <div id="preview-player"></div>
-        </section>
         <section id="transfer-review" class="transfer-review" aria-labelledby="transfer-review-title" hidden>
           <h2 id="transfer-review-title">Review Google Photos copy</h2>
           <p id="transfer-review-summary"></p>
@@ -232,8 +234,9 @@
           </div>
           <p class="scan-live-note">The total number of items is not known until the scan finishes.</p>
         </section>
-        <details id="scan-dashboard" class="scan-dashboard" hidden>
-          <summary>Scan dashboard <span>All scanned files (search and filters don't apply)</span></summary>
+        <section id="scan-dashboard" class="scan-dashboard" role="tabpanel" aria-labelledby="dashboard-tab" tabindex="0" hidden>
+          <h2>Scan dashboard</h2>
+          <p class="caption">All scanned files (search and filters don't apply)</p>
           <div class="dashboard-grid">
             <section aria-labelledby="breakdown-title">
               <h3 id="breakdown-title">Storage by file type</h3>
@@ -283,7 +286,8 @@
                 <div id="extension-chart"></div>
               </section>
             </div>
-          </details>
+          </section>
+          <section id="files-panel" role="tabpanel" aria-labelledby="files-tab" tabindex="0">
         </details>
         <section id="file-list-heading" class="file-list-heading" aria-labelledby="file-list-title" hidden>
           <h2 id="file-list-title">Filtered file list</h2>
@@ -299,6 +303,15 @@
           <tbody id="video-list"></tbody>
         </table>
         <div id="empty" class="empty"><strong>Your files will appear here</strong><span>Connect your account, then start a scan.</span></div>
+        </section>
+      </div>
+      <section id="preview-panel" class="preview-panel" aria-labelledby="preview-title" hidden>
+        <div class="preview-heading"><h3 id="preview-title">Media preview</h3><button id="preview-close" class="button" type="button">Close preview</button></div>
+        <p class="caption">Previews use network data. Images over 8 MiB and some formats or codecs cannot be previewed; open the file in OneDrive instead.</p>
+        <p id="preview-feedback" class="caption" role="status"></p>
+        <div id="preview-loading" class="preview-loading" aria-hidden="true" hidden><span></span></div>
+        <div id="preview-player" aria-busy="false"></div>
+      </section>
       </div>
 
       <details id="deletion-report" class="deletion-report" hidden>

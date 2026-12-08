@@ -10,6 +10,7 @@ let connected = false;
 let googlePhotosConnected = false;
 let connectionWizardStep = 1;
 let scanned = false;
+let resultsTab = "files";
 let busy = false;
 let scanning = false;
 let scanCancelling = false;
@@ -32,7 +33,11 @@ let googlePreferenceLoading = true;
 let transferPreview = null;
 let transferActive = false;
 let minimumBytes = 0;
-const photoExtensions = new Set([".jpg", ".jpeg", ".png", ".gif", ".heic", ".heif", ".webp", ".tif", ".tiff", ".bmp", ".raw"]);
+let previewId = null;
+let previewVersion = 0;
+let previewUrl = null;
+let previewFailed = false;
+const photoExtensions = new Set([".jpg", ".jpeg", ".png", ".gif", ".heic", ".heif", ".webp", ".avif", ".tif", ".tiff", ".bmp", ".raw"]);
 const documentExtensions = new Set([".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".txt", ".rtf", ".odt", ".ods", ".odp"]);
 const categoryIndex = { videos: 0, photos: 1, documents: 2, other: 3 };
 
@@ -184,6 +189,7 @@ function updateControls() {
   $("add-protection").disabled = busy || !scanned || !$("protect-folder").value;
   for (const button of $("protected-list").querySelectorAll("button")) button.disabled = busy || !scanned;
   $("load-scan").disabled = busy || !connected;
+  $("empty-recycle-bin").disabled = busy || !connected;
   $("save-report").disabled = busy;
   updateSelectionControls();
 }
@@ -233,7 +239,32 @@ function installResults(files) {
   const options = [new Option("All extensions", ""), ...[...new Set(videos.map(extensionOf))].sort().map((extension) => new Option(extension, extension))];
   $("extension").replaceChildren(...options);
   scanned = true;
-  $("scan-dashboard").open = true;
+  selectResultsTab("files");
+}
+
+function selectResultsTab(name, focus = false) {
+  resultsTab = name === "dashboard" && scanned && !scanning ? "dashboard" : "files";
+  for (const tab of ["dashboard", "files"]) {
+    const active = tab === resultsTab;
+    const button = $(`${tab}-tab`);
+    button.setAttribute("aria-selected", String(active));
+    button.tabIndex = active ? 0 : -1;
+    if (active && focus) button.focus();
+  }
+  $("dashboard-tab").disabled = !scanned || scanning;
+  $("scan-dashboard").hidden = resultsTab !== "dashboard";
+  $("files-panel").hidden = resultsTab !== "files";
+}
+
+for (const name of ["dashboard", "files"]) {
+  const tab = $(`${name}-tab`);
+  tab.addEventListener("click", () => selectResultsTab(name));
+  tab.addEventListener("keydown", (event) => {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    const target = event.key === "Home" ? "dashboard" : event.key === "End" ? "files" : resultsTab === "files" ? "dashboard" : "files";
+    selectResultsTab(target, true);
+  });
 }
 
 function showProtection(value) {
@@ -373,7 +404,7 @@ function renderDetailedDashboard(groups, extensions, total, percentage) {
 }
 
 function renderDashboard() {
-  $("scan-dashboard").hidden = !scanned;
+  selectResultsTab(resultsTab);
   if (!scanned) {
     dashboardFiles = null;
     $("category-chart").replaceChildren();
@@ -502,56 +533,129 @@ function sizeCell(file, largest) {
   return cell;
 }
 
+async function openFileInOneDrive(file) {
+  try { await window.cleaner.openFile(file.id); }
+  catch (error) { setStatus(`Could not open file: ${error.message}`, true); }
+}
+
 function openCell(file) {
   const cell = element("td", "open-column");
   const button = element("button", "button subtle", "Open");
   button.type = "button";
   button.disabled = busy;
   button.setAttribute("aria-label", `Open ${file.path} in OneDrive`);
-  button.addEventListener("click", async (event) => {
+  button.addEventListener("click", (event) => {
     event.stopPropagation();
-    try { await window.cleaner.openFile(file.id); }
-    catch (error) { setStatus(`Could not open file: ${error.message}`, true); }
+    void openFileInOneDrive(file);
   });
   cell.append(button);
-  if (file.isVideo) {
-    const previewButton = element("button", "button subtle", "Preview");
-    previewButton.type = "button";
-    previewButton.disabled = busy;
-    previewButton.setAttribute("aria-label", `Preview ${file.path}`);
-    previewButton.addEventListener("click", (event) => {
-      event.stopPropagation();
-      operation(async () => {
-        resetPreview();
-        const url = await window.cleaner.previewOpen(file.id);
-        const player = document.createElement("video");
-        player.controls = true;
-        player.preload = "metadata";
-        player.src = url;
-        player.addEventListener("error", () => {
-          if (player.isConnected) $("preview-feedback").textContent = "This video could not be played. Its format or codec may not be supported; open it in OneDrive instead.";
-        });
-        $("preview-title").textContent = `Preview: ${file.path}`;
-        $("preview-player").replaceChildren(player);
-        $("preview-feedback").textContent = "";
-        $("preview-panel").hidden = false;
-      });
-    });
-    cell.append(previewButton);
-  }
   return cell;
 }
 
+function setPreviewLoading(loading) {
+  $("preview-loading").hidden = !loading;
+  $("preview-player").setAttribute("aria-busy", String(loading));
+}
+
+function showPreviewError(message) {
+  previewFailed = true;
+  setPreviewLoading(false);
+  $("preview-feedback").textContent = message;
+}
+
 function resetPreview() {
+  previewVersion += 1;
+  previewId = null;
+  previewUrl = null;
+  previewFailed = false;
   $("preview-player").replaceChildren();
   $("preview-panel").hidden = true;
   $("preview-feedback").textContent = "";
+  setPreviewLoading(false);
 }
 
-$("preview-close").addEventListener("click", async () => {
+function closeSelectionPreview() {
   resetPreview();
-  try { await window.cleaner.previewClose(); }
-  catch (error) { setStatus(`Could not close preview: ${error.message}`, true); }
+  window.cleaner.previewClose().catch((error) => setStatus(`Could not close preview: ${error.message}`, true));
+}
+
+async function showSelectionPreview(file) {
+  resetPreview();
+  previewId = file.id;
+  const version = previewVersion;
+  $("preview-title").textContent = `Preview: ${file.path}`;
+  $("preview-feedback").textContent = "Loading preview...";
+  $("preview-panel").hidden = false;
+  setPreviewLoading(true);
+  try {
+    const result = await window.cleaner.previewOpen(file.id);
+    if (version !== previewVersion) return;
+    if (result.unsupported) {
+      const reasons = {
+        format: "This format is not supported for in-app preview.",
+        size: "Images larger than 8 MiB cannot be previewed in the app.",
+      };
+      if (!Object.hasOwn(reasons, result.unsupported)) throw new Error("Unrecognized preview response.");
+      const placeholder = element("div", "preview-unsupported");
+      const open = element("button", "button", "Open in OneDrive");
+      open.type = "button";
+      open.addEventListener("click", () => void openFileInOneDrive(file));
+      placeholder.append(fileIcon(file.isVideo), element("strong", "", "Not supported"), open);
+      $("preview-player").replaceChildren(placeholder);
+      setPreviewLoading(false);
+      $("preview-feedback").textContent = `${reasons[result.unsupported]} Open the file in OneDrive instead.`;
+      return;
+    }
+    if (typeof result.url !== "string") throw new Error("Unrecognized preview response.");
+    previewUrl = result.url;
+    const player = document.createElement(file.isVideo ? "video" : "img");
+    if (file.isVideo) {
+      player.controls = true;
+      player.preload = "metadata";
+    } else {
+      player.alt = `Preview of ${file.path}`;
+      player.hidden = true;
+    }
+    player.addEventListener(file.isVideo ? "loadedmetadata" : "load", async () => {
+      try {
+        if (!file.isVideo && typeof player.decode === "function") await player.decode();
+        if (version !== previewVersion || !player.isConnected || previewFailed) return;
+        player.hidden = false;
+        setPreviewLoading(false);
+        $("preview-feedback").textContent = "";
+      } catch {
+        if (version === previewVersion && player.isConnected && !previewFailed) {
+          showPreviewError("This preview could not be displayed. Open the file in OneDrive instead.");
+        }
+      }
+    });
+    player.addEventListener("error", () => {
+      if (version === previewVersion && player.isConnected && !previewFailed) {
+        showPreviewError("This preview could not be displayed. The file may be unavailable or its format or codec may not be supported; open it in OneDrive instead.");
+      }
+    });
+    player.src = result.url;
+    $("preview-player").replaceChildren(player);
+  } catch (error) {
+    if (version === previewVersion) showPreviewError(`Could not open preview: ${error.message}`);
+  }
+}
+
+$("preview-close").addEventListener("click", closeSelectionPreview);
+
+$("empty-recycle-bin").addEventListener("click", () => {
+  if (busy || !connected) return;
+  void operation(async () => {
+    $("recycle-bin-feedback").textContent = "";
+    try {
+      const opened = await window.cleaner.openRecycleBin();
+      $("recycle-bin-feedback").textContent = opened
+        ? "OneDrive recycle bin opened in your browser. Nothing was emptied by this app. Verify the account and review and confirm any permanent deletion there."
+        : "Cancelled. Nothing was emptied.";
+    } catch (error) {
+      $("recycle-bin-feedback").textContent = `Could not open OneDrive recycle bin: ${error.message}`;
+    }
+  });
 });
 
 function render() {
@@ -602,6 +706,11 @@ function render() {
         visibleSelectedCount -= 1;
       }
       row.classList.toggle("selected", isSelected);
+      if (isSelected && (video.isVideo || photoExtensions.has(extensionOf(video)))) {
+        void showSelectionPreview(video);
+      } else if (!isSelected && previewId === video.id) {
+        closeSelectionPreview();
+      }
       updateSelectedListItem(video);
       clearTransferReview();
       $("confirmation").value = "";
@@ -701,6 +810,7 @@ function startSignIn() {
     $("scan-history").replaceChildren();
     $("history-feedback").textContent = "";
     $("quota-label").textContent = "Connect to view quota";
+    $("recycle-bin-feedback").textContent = "";
     $("quota-meter").hidden = true;
     $("deletion-report").hidden = true;
     $("transfer-report").hidden = true;
@@ -1131,6 +1241,7 @@ function selectChartCategory(category) {
   if (busy || !scanned) return;
   $("file-kind").value = $("file-kind").value === category ? "all" : category;
   applyStorageCategory();
+  selectResultsTab("files", true);
 }
 
 $("filter").addEventListener("input", filtersChanged);
@@ -1167,6 +1278,7 @@ $("show-duplicates").addEventListener("click", () => {
   if (busy || !scanned) return;
   $("quick-filter").value = "duplicates";
   $("quick-filter").dispatchEvent(new Event("change"));
+  selectResultsTab("files", true);
 });
 $("protect-folder").addEventListener("change", updateControls);
 $("add-protection").addEventListener("click", () => operation(async () => {
@@ -1200,6 +1312,7 @@ $("save-report").addEventListener("click", () => operation(async () => {
 }));
 $("clear-selection").addEventListener("click", () => {
   selected.clear();
+  if (previewId !== null) closeSelectionPreview();
   selectedBytes = 0n;
   visibleSelectedCount = 0;
   for (const { row, checkbox } of rowElements.values()) {
@@ -1231,6 +1344,7 @@ $("select-visible").addEventListener("change", () => {
       elements.checkbox.checked = selecting;
       elements.row.classList.toggle("selected", selecting);
     }
+    if (previewId !== null && !selected.has(previewId)) closeSelectionPreview();
   }
   visibleSelectedCount = selecting ? visibleRows.length : 0;
   clearTransferReview();
@@ -1277,7 +1391,7 @@ $("delete-button").addEventListener("click", () => operation(async () => {
 
 window.cleaner.onProgress(({ type, data }) => {
   if (type === "preview-error") {
-    $("preview-feedback").textContent = data.message;
+    if (previewUrl && data.url === previewUrl) showPreviewError(data.message);
     return;
   }
   if (type === "google-photos-auth") {

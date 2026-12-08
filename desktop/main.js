@@ -10,15 +10,15 @@ const { googleClientIdFromEnvironment, loadGoogleClientId, saveGoogleClientId, c
 const { GooglePhotosClient } = require("./google-photos");
 const { loadProtection, saveProtection } = require("./protection-store");
 const { loadHistory, recordHistory, clearHistory } = require("./history-store");
-const { createPreviewStream } = require("./preview-stream");
+const { createPreviewStream, PreviewUnsupportedError } = require("./preview-stream");
 
 enableSystemCertificates();
 protocol.registerSchemesAsPrivileged([{ scheme: "cleaner-preview", privileges: { standard: true, secure: true, stream: true } }]);
 
 let window;
 const preview = createPreviewStream({
-  onError: (message) => {
-    if (window && !window.isDestroyed()) window.webContents.send("progress", { type: "preview-error", data: { message } });
+  onError: (message, url) => {
+    if (window && !window.isDestroyed()) window.webContents.send("progress", { type: "preview-error", data: { message, url } });
   },
 });
 let previewEpoch = 0;
@@ -62,6 +62,8 @@ const service = new CleanerService({
 
 app.whenReady().then(() => {
   protocol.handle("cleaner-preview", (request) => preview.handle(request));
+  const icon = nativeImage.createFromBuffer(createIcon());
+  if (process.platform === "darwin") app.dock.setIcon(icon);
   window = new BrowserWindow({
     width: 1280,
     height: 820,
@@ -69,7 +71,7 @@ app.whenReady().then(() => {
     minHeight: 640,
     backgroundColor: nativeTheme.shouldUseDarkColors ? "#202020" : "#f3f3f3",
     title: "OneDrive File Cleaner",
-    icon: nativeImage.createFromBuffer(createIcon()),
+    icon,
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
@@ -107,10 +109,31 @@ ipcMain.handle("preview-open", async (_event, id) => {
   const epoch = previewEpoch;
   const file = await service.previewFile(id);
   if (epoch !== previewEpoch) throw new Error("Preview was closed.");
-  return preview.open(file);
+  if (file.unsupported) return file;
+  try { return { url: preview.open(file) }; }
+  catch (error) {
+    if (error instanceof PreviewUnsupportedError) return { unsupported: error.reason };
+    throw error;
+  }
 });
 ipcMain.handle("preview-close", () => closePreview());
 ipcMain.handle("open-file", async (_event, id) => shell.openExternal(await service.fileUrl(id)));
+ipcMain.handle("open-recycle-bin", () => service.run(async () => {
+  if (!service.client) throw new Error("Connect your OneDrive account first.");
+  const result = await dialog.showMessageBox(window, {
+    type: "warning",
+    title: "Open OneDrive recycle bin?",
+    message: "Emptying the recycle bin permanently deletes all items in it and cannot be undone.",
+    detail: "This app cannot empty or list the personal OneDrive recycle bin through Microsoft Graph, so the item count and total size are unavailable. Opening the page does not delete anything. Check that the browser is signed into the same Microsoft account, review the entire bin (including files deleted outside this app), then use Empty recycle bin and confirm on OneDrive if you wish to proceed.",
+    buttons: ["Cancel", "Open OneDrive recycle bin"],
+    defaultId: 0,
+    cancelId: 0,
+    noLink: true,
+  });
+  if (result.response !== 1) return false;
+  await shell.openExternal("https://onedrive.live.com/?qt=recyclebin");
+  return true;
+}));
 ipcMain.handle("save-scan", async () => {
   const snapshot = service.snapshot();
   const result = await dialog.showSaveDialog(window, { title: "Save scan (contains private file names)", defaultPath: "onedrive-scan.json", filters: [{ name: "JSON", extensions: ["json"] }] });
