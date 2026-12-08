@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="83" height="20" role="img" aria-label="Node.js: CLI">
+<title>Node.js: CLI</title>
+<rect width="83" height="20" rx="3" fill="#555"/>
+<path fill="#5fa04e" d="M53 0h27a3 3 0 0 1 3 3v14a3 3 0 0 1-3 3H53z"/>
+<g fill="#fff" text-anchor="middle" font-family="Verdana,Geneva,sans-serif" font-size="11">
+<text x="26.5" y="14">Node.js</text><text x="68" y="14">CLI</text>
+</g></svg>

@@ -3,12 +3,12 @@
 [![CI and installers](https://github.com/mariotristan/onedrive-cleaner/actions/workflows/desktop-platforms.yml/badge.svg?branch=main&event=push)](https://github.com/mariotristan/onedrive-cleaner/actions/workflows/desktop-platforms.yml)
 [![Line coverage](docs/coverage.svg)](docs/guide.md#tests-and-coverage)
 
-[![Electron desktop](https://img.shields.io/static/v1?label=Electron&message=desktop&color=47848F&logo=electron&logoColor=white)](docs/guide.md#desktop-app)
-[![Node.js CLI](https://img.shields.io/badge/Node.js-CLI-5FA04E?logo=nodedotjs&logoColor=white)](docs/guide.md#setup)
-[![Platforms: Windows, macOS and Linux](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-0078D4)](docs/guide.md#desktop-app)
+[![Electron desktop](docs/badges/electron.svg)](docs/guide.md#desktop-app)
+[![Node.js CLI](docs/badges/node.svg)](docs/guide.md#setup)
+[![Platforms: Windows, macOS and Linux](docs/badges/platforms.svg)](docs/guide.md#desktop-app)
 
-[![Website](https://img.shields.io/badge/Website-open-3F51D8)](https://mariotristan.github.io/onedrive-cleaner/)
-[![Download latest installers](https://img.shields.io/badge/Download-latest-blue)](https://github.com/mariotristan/onedrive-cleaner/releases/latest)
+[![Website](docs/badges/website.svg)](https://mariotristan.github.io/onedrive-cleaner/)
+[![Download latest installers](docs/badges/download.svg)](https://github.com/mariotristan/onedrive-cleaner/releases/latest)
 
 Find large videos and other files in your **personal OneDrive**, review them, and choose what to delete. Available for Windows, macOS and Linux, with a CLI for scripted scans.
 
